@@ -1988,7 +1988,16 @@ function dailyCheckpointDateMatches_(value, checkpoint) {
   ) {
     return true;
   }
-  return normalizeDealDateIso_(value) === checkpoint.dateIso;
+  const valueIso = normalizeDealDateIso_(value);
+  const savedIso = String(checkpoint.dateIso || '');
+  if (!valueIso || !savedIso) return false;
+  if (valueIso === savedIso) return true;
+  // Earlier versions wrote yearless headers, so Sheets could store a December
+  // date logged in January under the following year.
+  return (
+    savedIso.slice(5, 7) === '12' &&
+    valueIso === `${Number(savedIso.slice(0, 4)) + 1}${savedIso.slice(4)}`
+  );
 }
 
 function findMonthlyCheckpointMarkerRows_(monthlySheet, checkpoint) {
@@ -2086,6 +2095,11 @@ function reconcileTodayClear_(todaySheet, checkpoint, monthlySheet) {
     );
   }
 
+  // Saved only when the clear is next. Once saved, a matching TODAY row may be
+  // a newer entry, so recovery and rollback leave it for review.
+  if (!updateCheckpoint('TODAY_CLEAR_PENDING')) {
+    throw new Error('Could not checkpoint the pending TODAY clear.');
+  }
   if (rowsToClear.length) {
     const rowRanges = rowsToClear.map((row) => `B${row}:N${row}`);
     todaySheet.getRangeList(rowRanges).clearContent();
@@ -2602,7 +2616,10 @@ function processDaily(options = {}) {
           .getRange(headerInsertRow, 1, 1, 14)
           .merge()
           .setNote(`${DAILY_OPERATION_NOTE_PREFIX}${operationCheckpoint.operationId}`)
-          .setValue(dateStr)
+          // Keep the year explicit: Sheets assigns the current year without it.
+          .setValue(dateIso.replace(/^(\d+)-0?(\d+)-0?(\d+)$/, '$2/$3/$1'))
+          // Must follow setValue: parsing the date string replaces the number format.
+          .setNumberFormat('m/d')
           .setHorizontalAlignment('center')
           .setFontFamily('Calibri')
           .setFontSize(10)
@@ -2691,9 +2708,6 @@ function processDaily(options = {}) {
 
       trace.next('today_clear');
       // --- Clean Up TODAY Sheet ---
-      if (!updateCheckpoint('TODAY_CLEAR_PENDING')) {
-        throw new Error('Could not checkpoint the pending TODAY clear.');
-      }
       reconcileTodayClear_(sheets.today, getOperationCheckpoint(), sheets.monthly);
 
       // Update checkpoint: Core operations complete, analytics pending
@@ -2788,6 +2802,14 @@ function processDaily(options = {}) {
         summaryTitle += ' — Review possible duplicates';
         summaryMsg += '\n\nPOSSIBLE DUPLICATES — logged and included in totals:\n' +
           duplicateWarnings.join('\n') + '\nYellow customer cells on MONTHLY contain matching-entry details.';
+      }
+      const remainingCount = allDailyData.filter((row, index) =>
+        dailyRowHasActivity_(row) &&
+        !operationCheckpoint.sourceRows.some((source) => source.sheetRow === dailyStartRow + index)
+      ).length;
+      if (remainingCount) {
+        summaryTitle += ' — Run again for remaining sales';
+        summaryMsg += `\n\nThis run finished an earlier day. ${remainingCount} other TODAY row(s) are not logged yet. Run Log Yesterday's Sales again now.`;
       }
       pendingAlert = { title: summaryTitle, message: summaryMsg };
 

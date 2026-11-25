@@ -129,9 +129,10 @@ for (const analyticsAvailable of [true, false]) {
 }
 console.log('PASS: a previously cleared day resumes analytics and retains failed work for retry.');
 
-for (const state of ['safe','edited','committed','interrupted']) {
+for (const state of ['safe','edited','committed','interrupted','clearing']) {
   const t = setup();
-  let phase = state === 'committed' ? 'ANALYTICS_FAILED' : state === 'interrupted' ? 'ROLLBACK_PENDING' : 'TODAY_CLEAR_PENDING';
+  let phase = state === 'committed' ? 'ANALYTICS_FAILED' : state === 'interrupted' ? 'ROLLBACK_PENDING' :
+    state === 'clearing' ? 'TODAY_CLEAR_PENDING' : 'MONTHLY_WRITTEN';
   let cleared = false, deleted = false, rebuilt = false;
   t.c.getOperationCheckpoint = () => ({phase,headerInsertRow:10,rowCount:1,sourceRows:[{sheetRow:2,dataHash:'same'}]});
   t.c.assertCheckpointMonthlySheet_ = () => {};
@@ -151,7 +152,7 @@ for (const state of ['safe','edited','committed','interrupted']) {
   t.c.reapplyCF = () => {};
   t.c.clearOperationCheckpoint = () => {deleted=true;return true;};
   const result=t.c._rollbackUnclearedDaily();
-  if (state === 'safe' || state === 'interrupted') {assert(deleted);assert(rebuilt);assert(result.includes('rolled back'));}
+  if (state === 'safe' || state === 'interrupted') {assert.equal(phase,'PRE_MONTHLY_WRITE');assert(!deleted);assert(rebuilt);assert(result.includes('was rolled back'));}
   else {assert(!cleared);assert(!deleted);assert(!rebuilt);}
 }
 console.log('PASS: safe rollback, interrupted rollback completion, edited TODAY protection, and post-clear checkpoint retention.');
@@ -171,16 +172,16 @@ console.log('PASS: safe rollback, interrupted rollback completion, edited TODAY 
   const old=Array(14).fill(''); old[1]='old'; old[4]='1234567';
   const newer=Array(14).fill(''); newer[1]='new'; newer[4]='7654321';
   const blank=Array(14).fill('');
-  const cp={dateProcessed:'9/7/2026',sourceRows:[{sheetRow:2,dataHash:t.c.generateDataHash([old])}]};
-  const plan=(today,monthly,block=false,date='9/7/2026',markers=[])=>t.c._planDailyReconciliation(cp,today,monthly,block,markers,date);
+  const cp={dateProcessed:'9/7/2026',dateIso:'2026-09-07',sourceRows:[{sheetRow:2,dataHash:t.c.generateDataHash([old])}]};
+  const plan=(today,monthly,block=false,date='9/7/2026')=>t.c._planDailyReconciliation(cp,today,
+    monthly.map(row=>({row,dateValue:'9/7/2026'})),block,false,date);
   assert.equal(plan([old],[old],true).action,'resume');
   assert.equal(plan([old],[]).action,'restart');
-  assert.equal(plan([old],[],false,'9/8/2026',[10]).action,'restart');
+  assert.equal(plan([old],[],false,'9/8/2026').action,'restart');
   assert.equal(plan([newer],[]).action,'retire');
-  assert.equal(plan([newer],[],false,'9/7/2026',[10]).action,'retire');
   assert.equal(plan([newer],[old],true).clearRows.length,0);
   assert.deepEqual(Array.from(plan([newer,old],[old],true).clearRows),[3]);
-  assert.deepEqual(Array.from(plan([old],[old]).clearRows),[2]);
+  assert.equal(plan([old],[old]).action,'review'); // An unmarked match never permits clearing.
   assert.equal(plan([blank],[]).action,'retire');
   assert.equal(plan([newer,old],[],false,'9/8/2026').action,'conflict');
   assert.equal(plan([blank,old],[],false,'9/8/2026').action,'rebase');

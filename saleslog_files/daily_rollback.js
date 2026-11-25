@@ -6,6 +6,10 @@ function _rollbackUnclearedDaily() {
     'TODAY_CLEAR_PENDING', 'ROLLBACK_PENDING'].includes(cp.phase)) {
     return 'Sales are saved. Checkpoint retained; run Process Daily again to finish the remaining steps.';
   }
+  if (cp.phase === 'TODAY_CLEAR_PENDING') {
+    // Matching TODAY rows may be newer entries, so MONTHLY must keep its copy.
+    return 'Sales are saved on MONTHLY. Clearing TODAY may not have finished. Checkpoint retained; nothing was rolled back.';
+  }
   const sheets = getSheets();
   assertCheckpointMonthlySheet_(sheets.monthly, cp);
   const today = sheets.today.getRange(RANGES.dailyData).getValues();
@@ -15,9 +19,9 @@ function _rollbackUnclearedDaily() {
   })) {
     return 'TODAY has changed or was partially cleared. No rollback was applied to avoid losing edits. Checkpoint retained for review.';
   }
+  // Keep the checkpoint: without it, a later retry would log these sales under a newer date.
   if (cp.phase === 'PRE_MONTHLY_WRITE') {
-    if (!clearOperationCheckpoint()) throw new Error('Could not clear unstarted checkpoint.');
-    return 'No sales were written. TODAY is unchanged; retry when ready.';
+    return `No sales were written. TODAY is unchanged; retry to log them under ${cp.dateProcessed}.`;
   }
   const block = findMonthlyCheckpointBlock_(sheets.monthly, cp);
   const headerRow = cp.headerInsertRow;
@@ -42,7 +46,7 @@ function _rollbackUnclearedDaily() {
   const counts = tallyCounts(rows, aliasMap, [{fiIdx:2,saleIdx:6},{fiIdx:9,saleIdx:13}]).counts;
   updateLeaderboardFromCounts_(sheets.today.getRange(RANGES.leaderboard), counts, {mode:'set'});
   reapplyCF({throwOnError:true});
-  if (!clearOperationCheckpoint()) throw new Error('Could not clear completed rollback checkpoint.');
+  if (!updateCheckpoint('PRE_MONTHLY_WRITE')) throw new Error('Could not save completed rollback.');
   console.info('DAILY_ROLLBACK_COMPLETED: verified new MONTHLY block removed; TODAY preserved; leaderboard rebuilt.');
-  return 'This run was rolled back. TODAY is unchanged, its new MONTHLY block was removed, and the leaderboard was rebuilt. You can retry.';
+  return 'This run was rolled back. TODAY is unchanged, its new MONTHLY block was removed, and the leaderboard was rebuilt. Retry to log these sales under ' + cp.dateProcessed + '.';
 }
