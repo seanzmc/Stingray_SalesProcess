@@ -16,9 +16,10 @@ function setup() {
       alert() { throw new Error('Blocking alert must not be used'); },
       showModelessDialog(html, title) { assert(released); dialogs.push({html, title}); },
     })},
+    PropertiesService: {getScriptProperties: () => ({getProperty: () => null})},
     HtmlService: {createHtmlOutput: html => ({html, setWidth() {return this;}, setHeight() {return this;}})},
   });
-  for (const file of ['error_logger.js', 'core_saleslogPro.js', 'daily_diagnostics.js', 'daily_rollback.js', 'daily_recovery.js']) {
+  for (const file of ['error_logger.js', 'core_saleslogPro.js', 'daily_diagnostics.js', 'daily_rollback.js', 'daily_recovery.js', 'month_rollover.js']) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), c);
   }
   c.acquireScriptLockWithRetry = () => ({success: true, attempts: 1, lock: {releaseLock() {released = true;}}});
@@ -96,7 +97,7 @@ for (const analyticsAvailable of [true, false]) {
   let checkpoint = {version: 2, phase: 'RECON_PENDING', monthlySheetId: 42,
     dateProcessed: '9/7/2026', sourceRows: [{sheetRow: 2, dataHash: 'previous-sale'}]};
   t.c.PropertiesService = {getScriptProperties: () => ({
-    getProperty: () => checkpoint ? JSON.stringify(checkpoint) : null,
+    getProperty: key => checkpoint && key === 'DAILY_OPERATION_CHECKPOINT' ? JSON.stringify(checkpoint) : null,
     setProperty: (key, value) => {
       assert.equal(key, 'DAILY_OPERATION_CHECKPOINT');
       checkpoint = JSON.parse(value);

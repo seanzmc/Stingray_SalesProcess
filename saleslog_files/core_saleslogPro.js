@@ -515,6 +515,7 @@ function syncLeaderboardWithSalespeople(options = {}) {
   const { preserveMtd = true, recalculateAverages = true } = options;
 
   try {
+    _assertNoPendingRollover();
     const sheets = getSheets();
     const todaySheet = sheets.today;
     const salesSheet = sheets.sales;
@@ -2348,6 +2349,7 @@ function processDaily(options = {}) {
   let failureRecovery = "";
   try {
     withScriptLock(() => {
+      _assertNoPendingRollover();
       try {
       const timer = createTimeoutManager(5.0, operationStartTime);
       let analyticsSkipped = false;
@@ -2394,6 +2396,9 @@ function processDaily(options = {}) {
         _requireDailyAnalyticsRecovery(operationCheckpoint);
         return;
       }
+
+      // Recovery may have retired its checkpoint. Month close must not log new entries.
+      if (options.recoveryOnly && !operationCheckpoint) return;
 
       const today = new Date();
       if (
@@ -3130,6 +3135,7 @@ function reapplyCF({ throwOnError = false, context = null } = {}) {
 function recalcMtdFromMonthly() {
   try {
     const result = withScriptLock(() => {
+      _assertNoPendingRollover();
       toastInfo(
         "Recalculating MTD, checking 'MONTHLY' formats, and updating analytics...",
         'Working'
@@ -3268,172 +3274,6 @@ function recalcMtdFromMonthly() {
     alertError(
       'Error during MTD recalculation: ' + e.toString(),
       'Recalc Failed'
-    );
-  }
-}
-
-function rolloverMonth() {
-  const ui = SpreadsheetApp.getUi();
-  const response = ui.alert(
-    'Confirm Month Rollover',
-    'This will:\n' +
-      '1. Archive the current "MONTHLY" sheet (e.g., as "5/25").\n' +
-      '2. Copy the final leaderboard to the archive.\n' +
-      '3. Clear the "MONTHLY" sheet for the new month.\n' +
-      '4. Clear MTD sales (Column Q) on the "TODAY" sheet.\n' +
-      '5. Recalculate 3-Month Rolling Averages (Column R) on "TODAY".\n\n' +
-      'Are you sure you want to proceed?',
-    ui.ButtonSet.YES_NO
-  );
-  if (response !== ui.Button.YES) {
-    toastInfo('Rollover cancelled.', 'Cancelled');
-    return;
-  }
-
-  try {
-    // Finish any safely resumable daily operation before taking the rollover
-    // lock. processDaily() owns its own lock and clears the checkpoint only
-    // after the MONTHLY write, TODAY clear, and analytics recover.
-    if (getOperationCheckpoint()) {
-      toastInfo(
-        'Finishing the previous daily operation before rollover...',
-        'Daily Recovery'
-      );
-      processDaily({ suppressAlert: true });
-    }
-
-    const rolloverResult = withScriptLock(() => {
-      toastInfo('Starting month rollover...', 'Working (1/5)');
-      const sheets = getSheets();
-      const pendingCheckpoint = getOperationCheckpoint();
-      if (pendingCheckpoint) {
-        throw new Error(
-          `Rollover aborted: daily recovery is still incomplete for checkpoint ${
-            pendingCheckpoint.operationId || '(legacy)'
-          } in phase ${pendingCheckpoint.phase || 'unknown'}. ` +
-            'Review the Process Daily error before rolling over the month.'
-        );
-      }
-      const currentDate = new Date();
-      let archiveYear = currentDate.getFullYear();
-      let archiveMonth = currentDate.getMonth() - 1;
-      if (archiveMonth < 0) {
-        archiveMonth = 11;
-        archiveYear--;
-      }
-      const archiveSheetName = `${archiveMonth + 1}/${String(
-        archiveYear % 100
-      ).padStart(2, '0')}`;
-
-      if (SS.getSheetByName(archiveSheetName)) {
-        throw new Error(
-          `Archive "${archiveSheetName}" already exists. Rollover aborted.`
-        );
-      }
-
-      // Recalculate final analytics before archiving for accuracy
-      try {
-        Logger.log('Recalculating final analytics for archive...');
-        invalidateAnalyticsCache();
-        const finalAnalytics = calculateMonthlyAnalytics();
-        if (finalAnalytics) {
-          writeAnalyticsToMonthly(finalAnalytics, sheets.monthly);
-          SpreadsheetApp.flush(); // Ensure writes complete before copy
-        }
-      } catch (e) {
-        Logger.log('Pre-rollover analytics refresh failed: ' + e);
-        // Continue with rollover even if analytics fail
-      }
-
-      const archiveSheet = sheets.monthly.copyTo(SS);
-      try {
-        archiveSheet.setName(archiveSheetName);
-        archiveSheet.setTabColor(null);
-        SpreadsheetApp.flush();
-        toastInfo(
-          `"MONTHLY" archived as "${archiveSheetName}".`,
-          'Working (2/5)'
-        );
-      } catch (e) {
-        try {
-          SS.deleteSheet(archiveSheet);
-        } catch (delErr) {
-          Logger.log(`Failed to delete partial: ${delErr}`);
-        }
-        throw new Error(
-          `Error renaming archive: ${e}. Partial archive cleanup was attempted.`
-        );
-      }
-
-      const lbRangeToday = sheets.today.getRange(RANGES.leaderboard);
-      archiveSheet
-        .getRange(RANGES.leaderboard)
-        .setValues(lbRangeToday.getValues())
-        .setBackgrounds(lbRangeToday.getBackgrounds())
-        .setFontWeights(lbRangeToday.getFontWeights())
-        .setFontSizes(lbRangeToday.getFontSizes())
-        .setFontFamilies(lbRangeToday.getFontFamilies())
-        .setFontColors(lbRangeToday.getFontColors());
-      [16, 17, 18].forEach((col) => archiveSheet.autoResizeColumn(col));
-      toastInfo('Leaderboard copied to archive.', 'Working (3/5)');
-
-      const lastRowMonthly = sheets.monthly.getLastRow();
-      if (lastRowMonthly > 1) {
-        const monthlyClearRange = sheets.monthly.getRange(
-          2,
-          1,
-          lastRowMonthly - 1,
-          sheets.monthly.getMaxColumns()
-        );
-        monthlyClearRange.clear();
-        monthlyClearRange.clearNote();
-        sheets.monthly.setRowHeights(2, lastRowMonthly - 1, 21);
-      }
-      sheets.monthly
-        .getRange(1, 1, 51, 14)
-        .setBorder(null, null, null, null, null, null)
-        .setBorder(
-          true,
-          true,
-          true,
-          true,
-          true,
-          true,
-          '#000000',
-          SpreadsheetApp.BorderStyle.SOLID
-        );
-      toastInfo(`"MONTHLY" sheet cleared.`, 'Working (4/5)');
-
-      sheets.today.getRange(RANGES.mtd).clearContent();
-      const leaderboardData = sheets.today
-        .getRange(RANGES.leaderboard)
-        .getValues();
-      const averagesMap = computeThreeMonthAverageMap(
-        leaderboardData.map((row) => row[0])
-      );
-      const avgValues = leaderboardData.map((row) => [
-        averagesMap[row[0]] || 0,
-      ]);
-      sheets.today
-        .getRange(RANGES.avg)
-        .setValues(avgValues)
-        .setNumberFormat('0.#');
-      toastInfo('MTD cleared & Averages recalculated.', 'Working (5/5)');
-      reapplyCF({ throwOnError: true });
-      SpreadsheetApp.flush();
-      return { archiveSheetName };
-    });
-
-    ui.alert(
-      'Month Rollover Complete!',
-      `"${rolloverResult.archiveSheetName}" created. "MONTHLY" & MTD reset. Averages updated.`,
-      ui.ButtonSet.OK
-    );
-  } catch (e) {
-    logError('rolloverMonth', e);
-    alertError(
-      'Error during month rollover: ' + e.toString(),
-      'Rollover Failed'
     );
   }
 }

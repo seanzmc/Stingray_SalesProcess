@@ -114,14 +114,14 @@ function setup() {
     Session: {getScriptTimeZone: () => 'UTC'},
     CacheService: {getScriptCache: () => ({remove() {}})},
     PropertiesService: {getScriptProperties: () => ({
-      getProperty: () => property,
+      getProperty: key => key === 'DAILY_OPERATION_CHECKPOINT' ? property : null,
       setProperty: (_, value) => { property = value; },
       deleteProperty: () => { property = null; },
     })},
     SpreadsheetApp: {getActive: () => ({toast() {}}), flush() {}, BorderStyle: {}},
   });
   for (const file of ['error_logger.js', 'monthly_reads.js', 'core_saleslogPro.js', 'daily_diagnostics.js',
-    'daily_rollback.js', 'daily_recovery.js']) {
+    'daily_rollback.js', 'daily_recovery.js', 'month_rollover.js']) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), c);
   }
   // Report output is covered elsewhere. Recovery, checkpoints and sheet writes run for real.
