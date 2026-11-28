@@ -15,7 +15,7 @@ function _rollbackUnclearedDaily() {
   const today = sheets.today.getRange(RANGES.dailyData).getValues();
   if (!cp.sourceRows || !cp.sourceRows.every(source => {
     const row = today[source.sheetRow - 2];
-    return row && generateDataHash([row]) === source.dataHash;
+    return row && generateRowHash_(row) === source.dataHash;
   })) {
     return 'TODAY has changed or was partially cleared. No rollback was applied to avoid losing edits. Checkpoint retained for review.';
   }

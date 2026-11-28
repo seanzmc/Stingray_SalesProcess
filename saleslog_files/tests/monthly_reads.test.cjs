@@ -45,4 +45,11 @@ assert.equal(JSON.stringify(c.calculateMonthlyAnalytics(snapshot)),standalone);
 const emptySheet = {...sheet,getLastRow:()=>0};
 assert.equal(c._readMonthlySalesSnapshot(emptySheet).values.length,0);
 assert.equal(c.collectMonthlyRowsWithDates_(emptySheet).length,0);
+// Analytics output ends at column X.
+vm.runInContext('CACHE.get = () => null', c);
+c.getSheets = () => ({monthly: {...sheet, getMaxColumns: () => 24}});
+assert.equal(JSON.stringify(c.calculateMonthlyAnalytics(snapshot)), standalone);
+c.getSheets = () => ({monthly: {...sheet, getMaxColumns: () => 23}});
+assert.throws(() => c.calculateMonthlyAnalytics(snapshot), /24 columns/);
+c.getSheets = () => ({monthly: sheet});
 console.log('PASS: shared single A:N read, standalone parity, split/unknown/undelivered sales, side-report tail, cache bypass, empty sheet and sheet identity.');

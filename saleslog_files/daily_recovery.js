@@ -17,7 +17,7 @@ function _rebuildDailyReports(sheets, snapshot) {
  * original position. Further identical rows are separate entries.
  */
 function _findSavedDailyRows(savedRows, today) {
-  const hashes = today.map(row => dailyRowHasActivity_(row) ? generateDataHash([row]) : '');
+  const hashes = today.map(row => dailyRowHasActivity_(row) ? generateRowHash_(row) : '');
   const owned = new Set();
   const displaced = [];
   savedRows.forEach(source => {
@@ -165,7 +165,7 @@ function _reconcileDailyCheckpoint(sheets, checkpoint) {
   if (plan.action === 'rebase') {
     // Only moved, unlogged originals remain. Save their new positions and old date.
     const rows = plan.rows.map(sheetRow => today[sheetRow - 2]);
-    const sourceRows = plan.rows.map((sheetRow, index) => ({sheetRow, dataHash:generateDataHash([rows[index]])}));
+    const sourceRows = plan.rows.map((sheetRow, index) => ({sheetRow, dataHash:generateRowHash_(rows[index])}));
     if (!createOperationCheckpoint({dateStr:checkpoint.dateProcessed, dateIso:checkpoint.dateIso,
       rowCount:sourceRows.length, rows, sourceRows,
       monthlySheetId:sheets.monthly.getSheetId()})) throw new Error('Could not resume relocated original sales.');

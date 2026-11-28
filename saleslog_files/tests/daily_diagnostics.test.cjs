@@ -71,7 +71,7 @@ for (const hasSales of [false, true]) {
   const range = {getValues: () => [row], getFontColors: () => [row],
     getBackgrounds: () => [row], getRow: () => 2,
     setBackground() {return this;}, setFontColor() {return this;}};
-  t.c.getSheets = () => ({today: {getRange: () => range}});
+  t.c.getSheets = () => ({today: {getRange: () => range, getLastRow: () => 101}});
   t.c.getOperationCheckpoint = () => null;
   t.c.prepareLegacyMonthlyWrittenCheckpoint_ = (_, cp) => cp;
   t.c.completeLegacyMonthlyWrittenCheckpoint_ = (_, cp) => cp;
@@ -173,7 +173,7 @@ console.log('PASS: safe rollback, interrupted rollback completion, edited TODAY 
   const old=Array(14).fill(''); old[1]='old'; old[4]='1234567';
   const newer=Array(14).fill(''); newer[1]='new'; newer[4]='7654321';
   const blank=Array(14).fill('');
-  const cp={dateProcessed:'9/7/2026',dateIso:'2026-09-07',sourceRows:[{sheetRow:2,dataHash:t.c.generateDataHash([old])}]};
+  const cp={dateProcessed:'9/7/2026',dateIso:'2026-09-07',sourceRows:[{sheetRow:2,dataHash:t.c.generateRowHash_(old)}]};
   const plan=(today,monthly,block=false,date='9/7/2026')=>t.c._planDailyReconciliation(cp,today,
     monthly.map(row=>({row,dateValue:'9/7/2026'})),block,false,date);
   assert.equal(plan([old],[old],true).action,'resume');
@@ -215,7 +215,7 @@ console.log('PASS: automatic recovery of replaced/moved/removed sales, saved dat
   const steps = [];
   const checkpoint = {version: 2, phase: 'TODAY_CLEAR_PENDING', monthlySheetId: 42};
   const range = {getValues: () => [], getFontColors: () => [], getBackgrounds: () => [], getRow: () => 2};
-  t.c.getSheets = () => ({today: {getRange: () => range}, monthly: {getSheetId: () => 42}});
+  t.c.getSheets = () => ({today: {getRange: () => range, getLastRow: () => 101}, monthly: {getSheetId: () => 42}});
   t.c.getOperationCheckpoint = () => ({...checkpoint});
   t.c.findMonthlyCheckpointBlock_ = () => null;
   t.c.reconcileTodayClear_ = () => steps.push('clear');

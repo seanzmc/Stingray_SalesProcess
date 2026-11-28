@@ -60,10 +60,12 @@ const sellingDaysCache = {};
 // Cached global reference for SpreadsheetApp's active spreadsheet
 const SS = SpreadsheetApp.getActive();
 const RANGES = {
-  dailyData: 'A2:N51', // Range on TODAY sheet for daily input
-  dailyClear: 'B2:N51', // Range on TODAY sheet to clear after processing (excludes Col A)
+  dailyData: 'A2:N101', // Range on TODAY sheet for daily input (100 rows)
+  dailyClear: 'B2:N101', // Range on TODAY sheet to clear after processing (excludes Col A)
   todayNewCarDataRange: 'B2:G101', // For rules 1 & 3
   todayUsedCarDataRange: 'I2:N101', // For rules 2 & 4
+  // Entries below the input rows are never logged, so processing refuses to start.
+  dailyOverflowStartRow: 102,
 
   // Dynamic ranges computed based on salesperson count
   get leaderboard() {
@@ -297,8 +299,9 @@ function getSalespersonMaps() {
   const sheets = getSheets();
   const salesSheet = sheets.sales;
   const lastRow = salesSheet.getLastRow();
-  const range = salesSheet.getRange(2, 1, Math.max(0, lastRow - 1), 3);
-  const values = range.getValues();
+  // A header-only sheet has no roster rows, and a zero-row range is invalid.
+  const values =
+    lastRow > 1 ? salesSheet.getRange(2, 1, lastRow - 1, 3).getValues() : [];
   const aliasMap = {};
   const displayCodeMap = {};
 
@@ -466,15 +469,15 @@ function computeThreeMonthAverageMap(names) {
   uniqueNames.forEach((name) => {
     let total = 0;
     let months = 0;
-    const cursorDate = new Date(currentDate);
-
-    for (let i = 0; i < 3; i++) {
-      let archiveYear = cursorDate.getFullYear();
-      let archiveMonthIndex = cursorDate.getMonth() - 1;
-      if (archiveMonthIndex < 0) {
-        archiveMonthIndex = 11;
-        archiveYear--;
-      }
+    for (let i = 1; i <= 3; i++) {
+      // Anchored to the 1st: stepping back from the 31st skips short months.
+      const month = new Date(
+        currentDate.getFullYear(),
+        currentDate.getMonth() - i,
+        1
+      );
+      const archiveYear = month.getFullYear();
+      const archiveMonthIndex = month.getMonth();
       const sheetName = `${archiveMonthIndex + 1}/${String(
         archiveYear % 100
       ).padStart(2, '0')}`;
@@ -484,7 +487,6 @@ function computeThreeMonthAverageMap(names) {
         total += value;
         months++;
       }
-      cursorDate.setMonth(cursorDate.getMonth() - 1);
     }
 
     averages[name] = months > 0 ? roundHalf(total / months) : 0;
@@ -1420,6 +1422,50 @@ const CHECKPOINT_KEY = 'DAILY_OPERATION_CHECKPOINT';
 const CHECKPOINT_VERSION = 2;
 const CHECKPOINT_STALE_HOURS = 24;
 const DAILY_OPERATION_NOTE_PREFIX = 'DAILY_OPERATION:';
+// 128 bits identify a TODAY row; the full digest still verifies the MONTHLY block.
+const ROW_HASH_LENGTH = 32;
+// Google limits a property value to 9 KB. A full 100-row run needs about 4.3 KB.
+const CHECKPOINT_MAX_CHARS = 8192;
+
+/** Identity of one TODAY row, as saved in the checkpoint. */
+function generateRowHash_(row) {
+  return generateDataHash([row]).slice(0, ROW_HASH_LENGTH);
+}
+
+/** Saves each source row as "row:hash" so a full TODAY sheet fits in one property. */
+function serializeDailyCheckpoint_(checkpoint) {
+  const text = JSON.stringify({
+    ...checkpoint,
+    sourceRows: Array.isArray(checkpoint.sourceRows)
+      ? checkpoint.sourceRows.map((source) => `${source.sheetRow}:${source.dataHash}`)
+      : checkpoint.sourceRows,
+  });
+  if (text.length > CHECKPOINT_MAX_CHARS) {
+    throw new Error(`Daily checkpoint is too large to save (${text.length} characters).`);
+  }
+  return text;
+}
+
+/** Also reads checkpoints saved before the compact format, with full-length row hashes. */
+function parseDailyCheckpoint_(text) {
+  const checkpoint = JSON.parse(text);
+  if (Array.isArray(checkpoint.sourceRows)) {
+    checkpoint.sourceRows = checkpoint.sourceRows.map((source) => {
+      if (typeof source === 'string') {
+        const separator = source.indexOf(':');
+        return {
+          sheetRow: Number(source.slice(0, separator)),
+          dataHash: source.slice(separator + 1),
+        };
+      }
+      return {
+        sheetRow: source.sheetRow,
+        dataHash: String(source.dataHash || '').slice(0, ROW_HASH_LENGTH),
+      };
+    });
+  }
+  return checkpoint;
+}
 
 /**
  * Creates a checkpoint before modifying MONTHLY sheet
@@ -1456,7 +1502,7 @@ function createOperationCheckpoint(operationData) {
 
     PropertiesService.getScriptProperties().setProperty(
       CHECKPOINT_KEY,
-      JSON.stringify(checkpoint)
+      serializeDailyCheckpoint_(checkpoint)
     );
 
     Logger.log(
@@ -1484,14 +1530,14 @@ function updateCheckpoint(phase, additionalData = {}) {
       return false;
     }
 
-    const checkpoint = JSON.parse(checkpointStr);
+    const checkpoint = parseDailyCheckpoint_(checkpointStr);
     checkpoint.phase = phase;
     checkpoint.lastUpdate = new Date().toISOString();
 
     // Merge additional data
     Object.assign(checkpoint, additionalData);
 
-    props.setProperty(CHECKPOINT_KEY, JSON.stringify(checkpoint));
+    props.setProperty(CHECKPOINT_KEY, serializeDailyCheckpoint_(checkpoint));
     Logger.log(`✓ Checkpoint updated: ${phase}`);
     return true;
   } catch (e) {
@@ -1524,7 +1570,7 @@ function getOperationCheckpoint() {
       PropertiesService.getScriptProperties().getProperty(CHECKPOINT_KEY);
     if (!checkpointStr) return null;
 
-    const checkpoint = JSON.parse(checkpointStr);
+    const checkpoint = parseDailyCheckpoint_(checkpointStr);
 
     // Never discard an unfinished operation automatically. Doing so could make a
     // later retry append the same MONTHLY block again.
@@ -1791,7 +1837,7 @@ function matchLegacyMonthlyWrittenSourceRows_(
     rows: rows,
     sourceRows: matchedRows.map((entry) => ({
       sheetRow: entry.sheetRow,
-      dataHash: generateDataHash([entry.row]),
+      dataHash: generateRowHash_(entry.row),
     })),
   };
 }
@@ -1973,6 +2019,24 @@ function findMonthlyCheckpointMarkerRows_(monthlySheet, checkpoint) {
     .filter((row) => row > 0);
 }
 
+/** Sales below row 101 are never logged, so a new run must not start around them. */
+function _assertNoOverflowSales(todaySheet) {
+  const firstRow = RANGES.dailyOverflowStartRow;
+  const rowCount = todaySheet.getLastRow() - firstRow + 1;
+  if (rowCount < 1) return;
+  const rows = todaySheet
+    .getRange(firstRow, 1, rowCount, 14)
+    .getValues()
+    .map((row, index) => (dailyRowHasActivity_(row) ? firstRow + index : 0))
+    .filter((row) => row);
+  if (!rows.length) return;
+  throw new Error(
+    `TODAY row${rows.length > 1 ? 's' : ''} ${rows.join(', ')} ` +
+      `contain${rows.length > 1 ? '' : 's'} sales. Only rows 2-101 are logged. ` +
+      'Nothing was logged. Move them into empty rows 2-101 and run again.'
+  );
+}
+
 function dailyRowHasActivity_(row) {
   return (
     row.slice(1, 7).some((cell) => cell && String(cell).trim() !== '') ||
@@ -2000,7 +2064,7 @@ function selectCheckpointSourceRows_(
     if (
       rowIndex < 0 ||
       rowIndex >= allDailyData.length ||
-      generateDataHash([allDailyData[rowIndex]]) !== sourceRow.dataHash
+      generateRowHash_(allDailyData[rowIndex]) !== sourceRow.dataHash
     ) {
       conflicts.push(sourceRow.sheetRow);
       return;
@@ -2041,7 +2105,7 @@ function reconcileTodayClear_(todaySheet, checkpoint, monthlySheet) {
     }
 
     const currentRow = values[rowIndex];
-    if (generateDataHash([currentRow]) === sourceRow.dataHash) {
+    if (generateRowHash_(currentRow) === sourceRow.dataHash) {
       rowsToClear.push(sourceRow.sheetRow);
       return;
     }
@@ -2377,6 +2441,7 @@ function processDaily(options = {}) {
       }
 
       trace.next('daily_read_and_validation');
+      if (!operationCheckpoint) _assertNoOverflowSales(sheets.today);
       const dailyRange = sheets.today.getRange(RANGES.dailyData); // A2:N51
       const allDailyData = dailyRange.getValues();
       const allDailyFontColors = dailyRange.getFontColors(); // *** NEW: Get font colors ***
@@ -2428,7 +2493,7 @@ function processDaily(options = {}) {
             backgroundsToLogToMonthly.push([...allDailyBackgrounds[index]]);
             sourceRowIdentities.push({
               sheetRow: dailyStartRow + index,
-              dataHash: generateDataHash([row]),
+              dataHash: generateRowHash_(row),
             });
           }
         });
@@ -2813,8 +2878,6 @@ function reapplyCF({ throwOnError = false, context = null } = {}) {
       LEADERBOARD_ZERO_BG_COLOR.toUpperCase();
     const DUPLICATE_FILL_COLOR = getColor('duplicateStockFillColor');
     const DUPLICATE_TEXT_COLOR = getColor('duplicateStockTextColor');
-    const DUPLICATE_FILL_COLOR_UPPER = DUPLICATE_FILL_COLOR.toUpperCase();
-    const DUPLICATE_TEXT_COLOR_UPPER = DUPLICATE_TEXT_COLOR.toUpperCase();
     const paceThresholds = getPaceThresholds();
 
     const sheets = context ? context.sheets : getSheets();
@@ -2842,9 +2905,10 @@ function reapplyCF({ throwOnError = false, context = null } = {}) {
       String(formula || '')
         .replace(/\s+/g, '')
         .toUpperCase();
+    // Any row numbers: Sheets shifts them when rows are inserted or deleted.
     const managedStockRuleSignatures = [
-      /^=COUNTIF\(\$(E|L)\$2:\$\1\$101,\$(E|L)\d+\)>1$/,
-      /^=AND\(\$(E|L)\d+<>"",COUNTIF\(\$(E|L)\$2:\$\2\$101,\$(E|L)\d+\)>1\)$/,
+      /^=COUNTIF\(\$(E|L)\$\d+:\$\1\$\d+,\$(E|L)\d+\)>1$/,
+      /^=AND\(\$(E|L)\d+<>"",COUNTIF\(\$(E|L)\$\d+:\$\2\$\d+,\$(E|L)\d+\)>1\)$/,
     ];
     const managedDepositRuleSignatures = [
       /^=COUNTIF\(INDIRECT\("DEPOSITS!G:G"\),\$(E|L)\d+\)>0$/,
@@ -2887,12 +2951,6 @@ function reapplyCF({ throwOnError = false, context = null } = {}) {
       const ruleBg = isCustomFormula && bc.getBackground()
         ? bc.getBackground().toUpperCase()
         : null;
-      const ruleFontColor =
-        isCustomFormula &&
-        typeof bc.getFontColor === 'function' &&
-        bc.getFontColor()
-          ? bc.getFontColor().toUpperCase()
-          : null;
 
       if (isCustomFormula) {
         const isManagedStockRule = managedStockRuleSignatures.some(
@@ -2901,18 +2959,13 @@ function reapplyCF({ throwOnError = false, context = null } = {}) {
         const isManagedDepositRule = managedDepositRuleSignatures.some(
           (signature) => signature.test(currentFormulaNormalized)
         );
+        // Ownership is the script's formula on the data-entry columns, never its colors.
         const intersectsDataEntryColumns = ranges.some(
           (range) => range.getColumn() <= 14 && range.getLastColumn() >= 2
         );
-        const isManagedStyledCountifDebris =
-          currentFormulaNormalized.includes('COUNTIF(') &&
-          ruleBg === DUPLICATE_FILL_COLOR_UPPER &&
-          ruleFontColor === DUPLICATE_TEXT_COLOR_UPPER &&
-          intersectsDataEntryColumns;
         shouldRemove =
-          isManagedDepositRule ||
-          isManagedStockRule ||
-          isManagedStyledCountifDebris;
+          intersectsDataEntryColumns &&
+          (isManagedDepositRule || isManagedStockRule);
       }
 
       const hasManagedLeaderboardRange =

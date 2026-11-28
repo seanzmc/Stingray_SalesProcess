@@ -68,11 +68,12 @@ function calculateMonthlyAnalytics(snapshot = null) {
 
     // Validate sheet has sufficient columns
     const maxCols = monthlySheet.getMaxColumns();
-    if (maxCols < 26) {
+    const requiredCols = ANALYTICS_START_COL + ANALYTICS_COL_COUNT - 1;
+    if (maxCols < requiredCols) {
       const msg =
-        'MONTHLY sheet needs at least 26 columns (A-Z) for analytics. Current: ' +
+        `MONTHLY sheet needs at least ${requiredCols} columns (A-X) for analytics. Current: ` +
         maxCols;
-      logError('calculateMonthlyAnalytics', msg, { maxCols, required: 26 });
+      logError('calculateMonthlyAnalytics', msg, { maxCols, required: requiredCols });
       return null;
     }
 
@@ -301,7 +302,7 @@ function refreshAnalyticsInternal(sheets) {
  * @returns {Object} Processed analytics data:
  *   - totalNew: {number} Total new units delivered
  *   - totalUsed: {number} Total used units delivered
- *   - sellingDays: {number} Count of rows where column A = 1
+ *   - sellingDays: {number} Distinct dates with a row numbered 1 in column A
  *   - salespersonAccumulator: {Object} Map of fullName -> {newCount, usedCount}
  *   - unknownSalespeople: {Array<string>} Unrecognized salesperson inputs
  */
@@ -316,11 +317,20 @@ function processMonthlyDataForAnalytics(monthlyData, aliasMap) {
     deliveredRowsProcessed: 0,
   };
 
+  // A day logged in two runs has two blocks under the same date; count it once.
+  const sellingDates = new Set();
+  let blockDate = '';
   monthlyData.forEach((row, index) => {
     try {
-      // Count selling days where column A = 1
-      if (row[0] === 1) {
-        metrics.sellingDays++;
+      const first = row[0];
+      // Any unnumbered row without sales is a header; a blank one has no known date.
+      if (typeof first !== 'number' && !rowHasSalesActivity_(row)) {
+        blockDate = normalizeDealDateIso_(first);
+      }
+      if (first === 1) {
+        // An unreadable date still counts its block as a day.
+        sellingDates.add(blockDate || `block:${index}`);
+        metrics.sellingDays = sellingDates.size;
       }
 
       // Process New Car Section (columns B-G, array indices 1-6)

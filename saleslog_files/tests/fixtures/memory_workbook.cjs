@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-const WIDTH = 26, ROWS = 60;
+const WIDTH = 26, ROWS = 120;
 const ROLLOVER = 'MONTH_ROLLOVER_CHECKPOINT', DAILY = 'DAILY_OPERATION_CHECKPOINT';
 const grid = value => Array.from({length: ROWS}, () => Array(WIDTH).fill(value));
 const clone = value => JSON.parse(JSON.stringify(value));

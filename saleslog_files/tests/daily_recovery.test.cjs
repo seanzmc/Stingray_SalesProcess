@@ -100,7 +100,7 @@ function range(sheet, row, col, rows, cols) {
 
 function setup() {
   let property = null, uuid = 0;
-  const today = new Sheet(1, 60), monthly = new Sheet(2, 60);
+  const today = new Sheet(1, 120), monthly = new Sheet(2, 60);
   monthly.values[0][1] = 'Customer';
   const c = vm.createContext({
     console: {info() {}, error() {}, warn() {}},
@@ -144,9 +144,9 @@ function setup() {
     checkpoint: () => property && JSON.parse(property),
     setCheckpoint: value => { property = JSON.stringify(value); },
     put(...rows) { // 1-based TODAY input positions, starting at sheet row 2
-      for (let i = 1; i < 51; i++) today.values[i] = rows[i - 1] ? [...rows[i - 1]] : Array(COLS).fill('');
+      for (let i = 1; i < 101; i++) today.values[i] = rows[i - 1] ? [...rows[i - 1]] : Array(COLS).fill('');
     },
-    customers: () => today.values.slice(1, 51).map(r => r[1]).filter(Boolean),
+    customers: () => today.values.slice(1, 101).map(r => r[1]).filter(Boolean),
     run(date) { c.formatDateOffset = () => date; c.processDaily({suppressAlert: true}); },
     /** A hard kill once the named phase is saved: the rest of the run and its rollback never execute. */
     killAt(date, phase) {
