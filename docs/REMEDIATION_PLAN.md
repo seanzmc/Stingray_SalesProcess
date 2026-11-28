@@ -69,8 +69,18 @@ Start with the recovery defects that can lose a sale or prevent yesterday’s wo
 
 ## 5. Align sales totals
 
-- [ ] **Decision needed:** confirm the dealership’s credit rule. The proposed default counts each delivered new or used side as one team unit. One recognized rep earns one credit and two recognized reps earn half each. For a known/unknown pair, assign the known half and flag the rest. Flag blank assignments and three or more names for review with no rep credit, unless the dealership supports three-way splits.
-- [ ] Calculate team units separately from rep credit, and show unassigned credit. Rep percentages may then total less than 100%. Test daily summary, monthly analytics, and leaderboard credit together.
+**Verified 2026-11-28.** All eight sales-credit cases passed in the private workbook. All 119 local tests passed, including direct HOUSE credit, a standalone unknown code, and a split with a missing second name. Step 5 is ready to commit. [Sales-credit tests](../saleslog_files/tests/sales_credit.test.cjs)
+
+**Decision (2026-11-28):** unassigned credit goes to HOUSE, and the salesperson cell is still flagged with the warning color. No three-way splits: three or more names give the whole unit to HOUSE. A blank salesperson goes to HOUSE. The live SALESPEOPLE sheet has a House entry whose aliases cover desk managers and others without individual credit; those aliases assign credit to House without a flag.
+
+- [x] Count each delivered new or used side as one team unit. One recognized salesperson earns the whole unit, and two names earn half each. A blank, unrecognized, or empty share goes to HOUSE and is flagged. A side naming three or more people goes entirely to HOUSE and is flagged. Entering `HOUSE` assigns the credit on purpose and is not flagged. A SALESPEOPLE entry named House receives all HOUSE credit and appears on the leaderboard after a refresh.
+- [x] Use one credit rule for the daily summary, the leaderboard, monthly analytics, and the MONTHLY flags, so salesperson credit always totals team units. Analytics lists HOUSE last without a rank, and percentages total 100%. Test all four together on the same rows.
+
+**November 27 daily log.** The test roster listed House with aliases `DM1` and `DM2` and display code `HSE`. The daily summary counted 4 new and 4 used deliveries and credited House 5, Ann 2.5, and Bob 0.5. The only warnings appeared in `MONTHLY!N9` (`AA/ZZZ`), `G10` (blank), and `N11` (`AA/BB/DM1`). The other five inputs were `DM1`, `AA/DM2`, `DM1/DM2`, `AA`, and `AA/BB`.
+
+**Month-to-date totals.** Two November 25 deliveries brought the month to 5 new and 5 used. Before and after recalculation, analytics (`MONTHLY!S9:X11`) and the leaderboard (`TODAY!P2:Q4`) both credited House 7, Ann 2.5, and Bob 0.5. Analytics ranked Ann (25%) and Bob (5%), then listed House as `HSE` (70%) with a blank rank.
+
+**Recalculate Sales Numbers** added warnings only to the older blank salesperson cells `MONTHLY!G3` (new) and `N4` (used). The blank salesperson cell on the pending used sale (`N3`) kept its red fill. The only other visible change was the **Last Updated** timestamp in `MONTHLY!T7`.
 
 ## 6. Reduce repeated work and trim the core file
 

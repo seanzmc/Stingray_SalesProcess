@@ -250,7 +250,7 @@ function shouldMondayLogSaturday() {
 
 /**
  * Validates FI (Finance & Insurance) flag field
- * Accepts single uppercase letters (A-Z) or the special value "BD"
+ * Accepts single letters (A-Z, case-insensitive)
  * @param {string} fiFlag - FI flag to validate
  * @returns {boolean} True if valid, false otherwise
  */
@@ -261,8 +261,7 @@ function isValidFIFlag(fiFlag) {
 
   const trimmed = fiFlag.trim().toUpperCase();
 
-  // Accept single letters A-Z or special value "BD"
-  return /^[A-Z]$/.test(trimmed) || trimmed === 'BD';
+  return /^[A-Z]$/.test(trimmed);
 }
 
 /**
@@ -744,23 +743,54 @@ function alertError(msg, title = 'Error') {
 }
 
 // Data transforms
-function applySplitSalespersonInput_(salespersonInput, aliasMap, onResolved, onUnknown) {
-  const raw = String(salespersonInput || '');
-  if (!raw) return;
+const HOUSE_CREDIT_NAME = 'HOUSE';
 
-  const rawParts = raw.split('/');
-  const increment = rawParts.length > 1 ? 0.5 : 1;
-
-  rawParts.forEach((rawPart) => {
-    const part = String(rawPart || '').trim();
-    if (!part) return;
+/**
+ * The dealership credit rule for one delivered side, which is always one unit.
+ * One recognized salesperson earns all of it; two names earn half each. A blank
+ * or unrecognized share, or a side naming three or more people, goes to HOUSE
+ * and is flagged for review. Entering HOUSE assigns the credit on purpose.
+ * A SALESPEOPLE entry named House receives all HOUSE credit.
+ *
+ * @param {string} salespersonInput - Salesperson cell, e.g. "AL" or "AL/BO"
+ * @param {{[alias: string]: string}} aliasMap - Maps alias to full name
+ * @returns {{shares: {[fullName: string]: number}, flagged: boolean, unknown: string[]}}
+ */
+function creditSalespersonInput_(salespersonInput, aliasMap) {
+  const map = aliasMap || {};
+  const house = map[HOUSE_CREDIT_NAME] || HOUSE_CREDIT_NAME;
+  const parts = String(salespersonInput || '').split('/').map((part) => part.trim());
+  const shares = {};
+  const unknown = [];
+  const add = (name, share) => {
+    shares[name] = (shares[name] || 0) + share;
+  };
+  if (parts.length > 2) {
+    add(house, 1);
+    return { shares, flagged: true, unknown };
+  }
+  let flagged = false;
+  parts.forEach((part) => {
     const key = part.toUpperCase();
-    const fullName = aliasMap && aliasMap[key];
-    if (fullName) {
-      if (typeof onResolved === 'function') onResolved(fullName, increment);
+    const name = map[key] || (key === HOUSE_CREDIT_NAME ? house : '');
+    if (name) {
+      add(name, 1 / parts.length);
       return;
     }
-    if (typeof onUnknown === 'function') onUnknown(part, rawPart);
+    add(house, 1 / parts.length);
+    flagged = true;
+    if (part) unknown.push(part);
+  });
+  return { shares, flagged, unknown };
+}
+
+function applySplitSalespersonInput_(salespersonInput, aliasMap, onResolved, onUnknown) {
+  const credit = creditSalespersonInput_(salespersonInput, aliasMap);
+  Object.entries(credit.shares).forEach(([fullName, share]) => {
+    if (typeof onResolved === 'function') onResolved(fullName, share);
+  });
+  credit.unknown.forEach((part) => {
+    if (typeof onUnknown === 'function') onUnknown(part, part);
   });
 }
 
@@ -774,8 +804,8 @@ function tallyCounts(rows, aliasMap, sides) {
         .trim()
         .toUpperCase();
       if (!isValidFIFlag(fiFlag)) return; // Only delivered
+      // A blank salesperson still delivered a unit; its credit goes to HOUSE.
       const salespersonInput = String(row[saleIdx] || '').trim();
-      if (!salespersonInput) return;
       applySplitSalespersonInput_(
         salespersonInput,
         aliasMap,
@@ -1150,14 +1180,8 @@ function checkSalespersonError(
   salespersonErrorColor,
   salespersonErrorColorUpper
 ) {
-  if (!salespersonInput) {
-    return false;
-  }
-
-  const salespersonParts = salespersonInput
-    .split('/')
-    .map((s) => s.trim().toUpperCase());
-  const hasError = salespersonParts.some((part) => part && !aliasMap[part]);
+  // Flag every share that went to HOUSE without being assigned there.
+  const hasError = creditSalespersonInput_(salespersonInput, aliasMap).flagged;
 
   if (hasError) {
     sectionBgRow[5] = salespersonErrorColor; // Salesperson column is at index 5
@@ -2817,6 +2841,9 @@ function processDaily(options = {}) {
           ? repLines.join('\n')
           : '  - No specific salesperson counts for delivered deals today.') +
         `\n\nSALESPERSON CODE ERRORS (on delivered deals): ${errorSheetRows.length}`;
+      if (Object.keys(countsByFullName).some((name) => name.toUpperCase() === HOUSE_CREDIT_NAME)) {
+        summaryMsg += '\nUnassigned or unrecognized credit goes to HOUSE.';
+      }
 
       if (errorSheetRows.length > 0) {
         summaryMsg += `\n(Salesperson code errors for delivered deals are highlighted on 'MONTHLY' in rows ${dataInsertRow}-${dataInsertRow + numRowsToInsert - 1

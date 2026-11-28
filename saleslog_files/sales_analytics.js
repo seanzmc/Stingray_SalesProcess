@@ -311,6 +311,7 @@ function processMonthlyDataForAnalytics(monthlyData, aliasMap) {
     totalNew: 0,
     totalUsed: 0,
     sellingDays: 0,
+    houseName: (aliasMap && aliasMap[HOUSE_CREDIT_NAME]) || HOUSE_CREDIT_NAME,
     salespersonAccumulator: {},
     unknownSalespeople: [],
     totalRowsProcessed: monthlyData.length,
@@ -339,7 +340,8 @@ function processMonthlyDataForAnalytics(monthlyData, aliasMap) {
         .toUpperCase(); // Col C (index 2)
       const newSalesperson = String(row[6] || '').trim(); // Col G (index 6)
 
-      if (isValidFIFlag(newFI) && newSalesperson) {
+      // A blank salesperson still delivered a unit; its credit goes to HOUSE.
+      if (isValidFIFlag(newFI)) {
         processNewSale(newSalesperson, metrics, aliasMap);
         metrics.deliveredRowsProcessed++;
       }
@@ -350,7 +352,7 @@ function processMonthlyDataForAnalytics(monthlyData, aliasMap) {
         .toUpperCase(); // Col J (index 9)
       const usedSalesperson = String(row[13] || '').trim(); // Col N (index 13)
 
-      if (isValidFIFlag(usedFI) && usedSalesperson) {
+      if (isValidFIFlag(usedFI)) {
         processUsedSale(usedSalesperson, metrics, aliasMap);
         if (!isValidFIFlag(newFI)) {
           // Only increment if not already counted from new section
@@ -476,6 +478,7 @@ function formatAnalyticsForDisplay(processedData, displayCodeMap) {
         newSales: counts.newCount,
         usedSales: counts.usedCount,
         totalSales: totalSales,
+        isHouse: fullName === (processedData.houseName || HOUSE_CREDIT_NAME),
         percentOfTeam:
           totalDelivered > 0 ? (totalSales / totalDelivered) * 100 : 0,
         rank: 0, // Will be set after sorting
@@ -484,11 +487,14 @@ function formatAnalyticsForDisplay(processedData, displayCodeMap) {
   );
 
   // Sort by total sales descending
-  salespersonMetrics.sort((a, b) => b.totalSales - a.totalSales);
+  // HOUSE is listed last and is not ranked against salespeople.
+  salespersonMetrics.sort(
+    (a, b) => a.isHouse - b.isHouse || b.totalSales - a.totalSales
+  );
 
   // Assign ranks
   salespersonMetrics.forEach((person, index) => {
-    person.rank = index + 1;
+    person.rank = person.isHouse ? '' : index + 1;
   });
 
   return {
@@ -786,6 +792,7 @@ function validateAnalyticsData(analyticsData) {
       ['newSales', 'usedSales', 'totalSales', 'percentOfTeam', 'rank'].forEach(
         (field) => {
           const value = person[field];
+          if (field === 'rank' && person.isHouse && value === '') return;
           if (!Number.isFinite(value) || value < 0) {
             errors.push(
               `Invalid ${field} for ${person.displayCode || index}`
