@@ -337,36 +337,30 @@ function getSalespersonMaps() {
 }
 
 /**
- * Gets the count of active salespeople from SALESPEOPLE sheet
- * @returns {number} Count of salespeople (0 if sheet empty/missing)
+ * The active roster, shared by leaderboard refresh and range sizing.
+ * A read failure must stop the caller: an empty roster would shrink its ranges.
+ * @param {GoogleAppsScript.Spreadsheet.Sheet} salesSheet - SALESPEOPLE sheet
+ * @returns {string[]} Trimmed, nonblank names (at most 200)
  */
-function getActiveSalespersonCount() {
-  try {
-    const sheets = getSheets();
-    const salesSheet = sheets.sales;
-    const lastRow = salesSheet.getLastRow();
-    const count = Math.max(0, lastRow - 1); // Header is row 1
-
-    if (count > 200) {
-      Logger.log(
-        `Warning: Unusually high salesperson count: ${count}. Capping at 200.`
-      );
-      return 200; // Performance cap
-    }
-
-    return count;
-  } catch (e) {
-    logError('getActiveSalespersonCount', e);
-    return 0;
-  }
+function _readRosterNames(salesSheet) {
+  const lastRow = salesSheet.getLastRow();
+  if (lastRow < 2) return [];
+  return salesSheet
+    .getRange(2, 1, lastRow - 1, 1)
+    .getValues()
+    .map((row) => String(row[0] || '').trim())
+    .filter((name) => name)
+    .slice(0, 200);
 }
 
 /**
  * Generates dynamic range objects based on current salesperson count
+ * @param {number} [count] - Roster size, when the caller has already read it
  * @returns {Object} Range definitions with A1 notation strings
  */
-function getDynamicLeaderboardRanges() {
-  const count = getActiveSalespersonCount();
+function getDynamicLeaderboardRanges(
+  count = _readRosterNames(getSheets().sales).length
+) {
   const rowCount = Math.min(Math.max(1, count), 200);
   const endRow = rowCount + 1; // +1 because start row is 2
 
@@ -501,157 +495,93 @@ function computeThreeMonthAverageMap(names) {
 
 /**
  * Synchronizes the TODAY sheet leaderboard with the SALESPEOPLE roster.
- * - Expands or contracts the leaderboard range to match active salespeople
- * - Preserves existing MTD counts when names match
+ * - Rebuilds MTD from MONTHLY, so a retry corrects any interrupted state
  * - Recalculates 3-month averages from archived leaderboards
+ * - Writes the active rows before clearing any surplus rows
  * - Reapplies conditional formatting for the updated range
  *
- * @param {Object} [options]
- * @param {boolean} [options.preserveMtd=true] - Preserve existing MTD values when possible
- * @param {boolean} [options.recalculateAverages=true] - Recompute 3-month averages
  * @returns {{success: boolean, count: number, message: string}}
  */
-function syncLeaderboardWithSalespeople(options = {}) {
-  const { preserveMtd = true, recalculateAverages = true } = options;
-
+function syncLeaderboardWithSalespeople() {
   try {
-    _assertNoPendingRollover();
-    const sheets = getSheets();
-    const todaySheet = sheets.today;
-    const salesSheet = sheets.sales;
-
-    const lastRow = salesSheet.getLastRow();
-    let salespeople = [];
-    if (lastRow > 1) {
-      const raw = salesSheet.getRange(2, 1, lastRow - 1, 1).getValues();
-      salespeople = raw
-        .map((row) => String(row[0] || '').trim())
-        .filter((name) => name)
-        .slice(0, 200);
-    }
-
-    const rowCount = Math.min(Math.max(1, salespeople.length), 200);
-    const endRow = rowCount + 1;
-
-    const availableRows = Math.max(0, todaySheet.getMaxRows() - 1);
-    const rowsToRead = preserveMtd
-      ? Math.min(
-        Math.max(rowCount, Math.min(availableRows, 200)),
-        availableRows
-      )
-      : 0;
-    const existingDataMap = {};
-
-    if (preserveMtd && rowsToRead > 0) {
-      const existingValues = todaySheet
-        .getRange(2, 16, rowsToRead, 3)
-        .getValues();
-      existingValues.forEach((row) => {
-        const name = String(row[0] || '').trim();
-        if (!name) {
-          return;
-        }
-        const mtdValue =
-          typeof row[1] === 'number' ? row[1] : Number(row[1]) || 0;
-        const avgValue =
-          typeof row[2] === 'number' ? row[2] : Number(row[2]) || 0;
-        existingDataMap[name] = { mtd: mtdValue, avg: avgValue };
-      });
-    }
-
-    const rowsToClear = Math.min(availableRows, 200);
-    if (rowsToClear > 0) {
-      // MODIFIED: Use clear() to remove content AND formatting (borders, colors)
-      todaySheet.getRange(2, 16, rowsToClear, 3).clear();
-    }
-
-    if (todaySheet.getMaxRows() < endRow) {
-      todaySheet.insertRowsAfter(
-        todaySheet.getMaxRows(),
-        endRow - todaySheet.getMaxRows()
-      );
-    }
-
-    const averages = recalculateAverages
-      ? computeThreeMonthAverageMap(salespeople)
-      : {};
-
-    const populatedRows = salespeople.map((name) => {
-      const preserved = preserveMtd ? existingDataMap[name] : null;
-      const mtd = preserved ? preserved.mtd : 0;
-      const avg = recalculateAverages
-        ? averages[name] ?? 0
-        : preserved?.avg ?? 0;
-      return [name, mtd, avg];
-    });
-
-    const blankRowsNeeded = rowCount - populatedRows.length;
-    for (let i = 0; i < blankRowsNeeded; i++) {
-      populatedRows.push(['', 0, 0]);
-    }
-
-    const rowsWithNames = populatedRows.filter((row) => row[0]);
-    rowsWithNames.sort((a, b) => {
-      const mtdDiff = (Number(b[1]) || 0) - (Number(a[1]) || 0);
-      if (mtdDiff !== 0) return mtdDiff;
-      const avgDiff = (Number(b[2]) || 0) - (Number(a[2]) || 0);
-      if (avgDiff !== 0) return avgDiff;
-      return a[0].localeCompare(b[0]);
-    });
-
-    const finalRows = [...rowsWithNames];
-    while (finalRows.length < rowCount) {
-      finalRows.push(['', 0, 0]);
-    }
-
-    if (finalRows.length === 0) {
-      finalRows.push(['', 0, 0]);
-    }
-
-    const targetRange = todaySheet.getRange(`P2:R${endRow}`);
-    targetRange.setValues(finalRows);
-
-    // MODIFIED: Apply specific formatting to the active leaderboard range
-    targetRange
-      .setBorder(
-        true,
-        true,
-        true,
-        true,
-        true,
-        true,
-        '#000000',
-        SpreadsheetApp.BorderStyle.SOLID
-      )
-      .setFontFamily('Calibri')
-      .setFontSize(14)
-      .setFontWeight('bold');
-
-    // Name column (P)
-    todaySheet.getRange(`P2:P${endRow}`).setHorizontalAlignment('left');
-
-    // Number columns (Q-R)
-    todaySheet
-      .getRange(`Q2:R${endRow}`)
-      .setHorizontalAlignment('center')
-      .setNumberFormat('0.#');
-
-    reapplyCF();
-    invalidateSalespersonMapCache();
-    SpreadsheetApp.flush();
-
-    return {
-      success: true,
-      count: salespeople.length,
-      message:
-        salespeople.length > 0
-          ? `Leaderboard refreshed for ${salespeople.length} salespeople.`
-          : 'No salespeople found in SALESPEOPLE; leaderboard cleared.',
-    };
+    return withScriptLock(_replaceLeaderboard, { suppressAlert: true });
   } catch (e) {
     logError('syncLeaderboardWithSalespeople', e);
     throw new Error('Failed to synchronize leaderboard: ' + e.message);
   }
+}
+
+/** Runs under the sales lock. Everything is read and built before TODAY changes. */
+function _replaceLeaderboard() {
+  _assertNoPendingRollover();
+  const sheets = getSheets();
+  const todaySheet = sheets.today;
+  const salespeople = _readRosterNames(sheets.sales);
+  const ranges = getDynamicLeaderboardRanges(salespeople.length);
+
+  let counts = {};
+  if (salespeople.length) {
+    // A changed roster can add names and aliases that the cache does not have.
+    invalidateSalespersonMapCache();
+    const { aliasMap } = getSalespersonMaps();
+    counts = tallyCounts(_readMonthlyMtdRows(sheets.monthly), aliasMap, [
+      { fiIdx: 2, saleIdx: 6 },
+      { fiIdx: 9, saleIdx: 13 },
+    ]).counts;
+  }
+  const averages = computeThreeMonthAverageMap(salespeople);
+  const rows = salespeople
+    .map((name) => [name, counts[name] || 0, averages[name] || 0])
+    .sort((a, b) => b[1] - a[1] || b[2] - a[2] || a[0].localeCompare(b[0]));
+  if (!rows.length) rows.push(['', 0, 0]);
+
+  const endRow = ranges.leaderboardEndRow;
+  const maxRows = todaySheet.getMaxRows();
+  if (maxRows < endRow) {
+    todaySheet.insertRowsAfter(maxRows, endRow - maxRows);
+  }
+  todaySheet
+    .getRange(ranges.leaderboard)
+    .setValues(rows)
+    .clearFormat()
+    .setBorder(
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      '#000000',
+      SpreadsheetApp.BorderStyle.SOLID
+    )
+    .setFontFamily('Calibri')
+    .setFontSize(14)
+    .setFontWeight('bold');
+  todaySheet.getRange(`P2:P${endRow}`).setHorizontalAlignment('left');
+  todaySheet
+    .getRange(`Q2:R${endRow}`)
+    .setHorizontalAlignment('center')
+    .setNumberFormat('0.#');
+
+  const surplusRows = Math.min(maxRows, 201) - endRow;
+  if (surplusRows > 0) {
+    // clear() also removes borders and colors left by the longer list.
+    todaySheet.getRange(endRow + 1, 16, surplusRows, 3).clear();
+  }
+
+  reapplyCF({
+    throwOnError: true,
+    context: { sheets, leaderboardRanges: ranges, leaderboardValues: rows },
+  });
+
+  return {
+    success: true,
+    count: salespeople.length,
+    message:
+      salespeople.length > 0
+        ? `Leaderboard refreshed for ${salespeople.length} salespeople.`
+        : 'No salespeople found in SALESPEOPLE; leaderboard cleared.',
+  };
 }
 
 /**
@@ -761,17 +691,31 @@ function withScriptLock(fn, { suppressAlert = false } = {}) {
     throw new Error(msg);
   }
 
+  let result;
+  let failure = null;
   try {
     Logger.log(
       'Script lock acquired on attempt ' +
       lockResult.attempts +
       ' for operation'
     );
-    return fn();
+    result = fn();
+  } catch (error) {
+    failure = { error };
+  }
+  try {
+    // Sheets may still be holding writes; the next operation must see them.
+    SpreadsheetApp.flush();
+  } catch (flushError) {
+    // The processing error explains more than the failed commit after it.
+    if (failure) logError('withScriptLock.flush', flushError);
+    else failure = { error: flushError };
   } finally {
     // Always release lock, even if operation failed
     lockResult.lock.releaseLock();
   }
+  if (failure) throw failure.error;
+  return result;
 }
 
 // alertOps
@@ -1004,6 +948,30 @@ function rowHasSalesActivity_(row) {
   return hasNewActivity || hasUsedActivity;
 }
 
+function _findMonthlyDateHeaderRows(monthlySheet, lastRow) {
+  return monthlySheet
+    .getRange(1, 1, lastRow, 1)
+    .getMergedRanges()
+    .filter(
+      (mr) => mr.getRow() > 0 && mr.getColumn() === 1 && mr.getWidth() >= 14
+    )
+    .map((mr) => mr.getRow())
+    .sort((a, b) => a - b);
+}
+
+/**
+ * Sales rows that count toward MTD. Without merged date headers, every row
+ * below the title counts, as in manual recalculation.
+ */
+function _readMonthlyMtdRows(monthlySheet) {
+  const snapshot = _readMonthlySalesSnapshot(monthlySheet);
+  const lastRow = snapshot.values.length;
+  if (lastRow < 2) return [];
+  return _findMonthlyDateHeaderRows(monthlySheet, lastRow).length
+    ? collectMonthlyRowsWithDates_(monthlySheet, snapshot).map((entry) => entry.row)
+    : snapshot.values.slice(1);
+}
+
 function collectMonthlyRowsWithDates_(monthlySheet, snapshot = null) {
   const monthlySnapshot = snapshot || _readMonthlySalesSnapshot(monthlySheet);
   _validateMonthlySalesSnapshot(monthlySheet, monthlySnapshot);
@@ -1011,15 +979,7 @@ function collectMonthlyRowsWithDates_(monthlySheet, snapshot = null) {
   if (lastRowMonthly < 2) return [];
 
   const allMonthlyContent = monthlySnapshot.values;
-  const mergedRanges = monthlySheet
-    .getRange(1, 1, lastRowMonthly, 1)
-    .getMergedRanges();
-  const dateHeaderRows = mergedRanges
-    .filter(
-      (mr) => mr.getRow() > 0 && mr.getColumn() === 1 && mr.getWidth() >= 14
-    )
-    .map((mr) => mr.getRow())
-    .sort((a, b) => a - b);
+  const dateHeaderRows = _findMonthlyDateHeaderRows(monthlySheet, lastRowMonthly);
 
   const rowsWithDates = [];
   if (!dateHeaderRows.length) {

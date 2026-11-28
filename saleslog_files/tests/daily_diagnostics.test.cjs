@@ -12,7 +12,7 @@ function setup() {
     Utilities: {getUuid: () => 'test-run', formatDate: d => d.toISOString().slice(0,10)},
     Session: {getScriptTimeZone: () => 'UTC'},
     CacheService: {getScriptCache: () => ({})},
-    SpreadsheetApp: {getActive: () => ({toast() {}}), getUi: () => ({
+    SpreadsheetApp: {getActive: () => ({toast() {}}), flush() {}, getUi: () => ({
       alert() { throw new Error('Blocking alert must not be used'); },
       showModelessDialog(html, title) { assert(released); dialogs.push({html, title}); },
     })},
