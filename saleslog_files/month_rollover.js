@@ -151,9 +151,10 @@ function _archiveRolloverMonth(sheets, checkpoint) {
     logWarning('rolloverMonth', 'Archive analytics refresh failed', {error: error.toString()});
   }
 
-  const leaderboard = sheets.today.getRange(RANGES.leaderboard);
+  const leaderboardA1 = RANGES.leaderboard;
+  const leaderboard = sheets.today.getRange(leaderboardA1);
   const leaderboardValues = leaderboard.getValues();
-  const archivedLeaderboard = archive.getRange(RANGES.leaderboard);
+  const archivedLeaderboard = archive.getRange(leaderboardA1);
   archivedLeaderboard
     .setValues(leaderboardValues)
     .setBackgrounds(leaderboard.getBackgrounds())
@@ -234,14 +235,17 @@ function _clearRolloverMonthly(sheets, checkpoint, archive) {
 }
 
 function _resetRolloverToday(sheets) {
-  const mtd = sheets.today.getRange(RANGES.mtd);
+  // Sized once; each RANGES lookup would read SALESPEOPLE again.
+  const leaderboardRanges = getDynamicLeaderboardRanges();
+  const mtd = sheets.today.getRange(leaderboardRanges.mtd);
   mtd.clearContent();
-  const names = sheets.today.getRange(RANGES.leaderboard).getValues().map(row => row[0]);
+  const names = sheets.today.getRange(leaderboardRanges.leaderboard).getValues().map(row => row[0]);
   const averages = computeThreeMonthAverageMap(names);
   const averageValues = names.map(name => [averages[String(name || '').trim()] || 0]);
-  const average = sheets.today.getRange(RANGES.avg);
+  const average = sheets.today.getRange(leaderboardRanges.avg);
   average.setValues(averageValues).setNumberFormat('0.#');
-  reapplyCF({throwOnError: true});
+  reapplyCF({throwOnError: true, context: {sheets, leaderboardRanges,
+    leaderboardValues: names.map((name, index) => [name, '', averageValues[index][0]])}});
   SpreadsheetApp.flush();
   if (mtd.getValues().some(row => row[0] !== '') ||
       JSON.stringify(average.getValues()) !== JSON.stringify(averageValues)) {

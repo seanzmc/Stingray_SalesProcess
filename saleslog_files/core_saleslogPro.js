@@ -995,8 +995,10 @@ function _findMonthlyDateHeaderRows(monthlySheet, lastRow) {
  * Sales rows that count toward MTD. Without merged date headers, every row
  * below the title counts, as in manual recalculation.
  */
-function _readMonthlyMtdRows(monthlySheet) {
-  const snapshot = _readMonthlySalesSnapshot(monthlySheet);
+function _readMonthlyMtdRows(
+  monthlySheet,
+  snapshot = _readMonthlySalesSnapshot(monthlySheet)
+) {
   const lastRow = snapshot.values.length;
   if (lastRow < 2) return [];
   return _findMonthlyDateHeaderRows(monthlySheet, lastRow).length
@@ -3185,13 +3187,26 @@ function recalcMtdFromMonthly() {
       const todaySheet = sheets.today;
       const lastRowMonthly = monthlySheet.getLastRow();
       const maxColsMonthly = monthlySheet.getMaxColumns();
+      // Sized once; each RANGES lookup would read SALESPEOPLE again.
+      const leaderboardRanges = getDynamicLeaderboardRanges();
+      const leaderboardRange = todaySheet.getRange(leaderboardRanges.leaderboard);
+      const clearMtd = () => {
+        todaySheet.getRange(leaderboardRanges.mtd).clearContent();
+        reapplyCF({
+          throwOnError: true,
+          context: {
+            sheets,
+            leaderboardRanges,
+            leaderboardValues: leaderboardRange.getValues(),
+          },
+        });
+      };
 
       if (maxColsMonthly < 14) {
         throw new Error('"MONTHLY" sheet needs at least 14 columns (A:N).');
       }
       if (lastRowMonthly < 2) {
-        todaySheet.getRange(RANGES.mtd).clearContent();
-        reapplyCF({ throwOnError: true });
+        clearMtd();
         return {
           status: 'empty',
           message: "MTD cleared. No data in 'MONTHLY' to recalculate.",
@@ -3199,15 +3214,16 @@ function recalcMtdFromMonthly() {
       }
 
       const { aliasMap } = getSalespersonMaps();
-      const allMonthlyContent = monthlySheet
-        .getRange(1, 1, lastRowMonthly, maxColsMonthly)
+      // One A:N read serves formatting, MTD, and analytics.
+      const monthlyValues = monthlySheet
+        .getRange(1, 1, lastRowMonthly, 14)
         .getValues();
-      const monthlyValues = allMonthlyContent.slice(1);
+      const snapshot = _snapshotMonthlySales(monthlySheet, monthlyValues);
       toastInfo('Reading MONTHLY sheet data...', 'Working (1/7)');
 
       const salespersonErrorRowsFound = applyMonthlyRowFormatting(
         monthlySheet,
-        monthlyValues,
+        monthlyValues.slice(1),
         2,
         aliasMap
       );
@@ -3216,46 +3232,12 @@ function recalcMtdFromMonthly() {
         'Applying formatting and checking for errors...',
         'Working (2/7)'
       );
-
-      const mergedRanges = monthlySheet
-        .getRange(1, 1, lastRowMonthly, 1)
-        .getMergedRanges();
-      let actualDataRows = [];
-      const dateHeaderRows = mergedRanges
-        .filter(
-          (mr) => mr.getRow() > 0 && mr.getColumn() === 1 && mr.getWidth() >= 14
-        )
-        .map((mr) => mr.getRow())
-        .sort((a, b) => a - b);
       toastInfo('Identifying date sections...', 'Working (3/7)');
 
-      if (dateHeaderRows.length > 0) {
-        let startDataRowIdx = dateHeaderRows[0];
-        for (let i = 1; i < dateHeaderRows.length; i++) {
-          const endDataRowIdx = dateHeaderRows[i] - 1;
-          if (startDataRowIdx < endDataRowIdx) {
-            actualDataRows = actualDataRows.concat(
-              allMonthlyContent.slice(startDataRowIdx, endDataRowIdx)
-            );
-          }
-          startDataRowIdx = dateHeaderRows[i];
-        }
-        if (startDataRowIdx < lastRowMonthly) {
-          actualDataRows = actualDataRows.concat(
-            allMonthlyContent.slice(startDataRowIdx)
-          );
-        }
-      } else {
-        Logger.log(
-          'No distinct date headers found. Reading all rows from row 2 for MTD.'
-        );
-        if (lastRowMonthly > 1) actualDataRows = monthlyValues;
-      }
-
+      const actualDataRows = _readMonthlyMtdRows(monthlySheet, snapshot);
       toastInfo('Extracting sales data...', 'Working (4/7)');
       if (!actualDataRows.length) {
-        todaySheet.getRange(RANGES.mtd).clearContent();
-        reapplyCF({ throwOnError: true });
+        clearMtd();
         return {
           status: 'empty',
           message:
@@ -3273,14 +3255,20 @@ function recalcMtdFromMonthly() {
         sidesToTally
       );
 
-      const lbRange = todaySheet.getRange(RANGES.leaderboard);
-      updateLeaderboardFromCounts_(lbRange, countsByFullName, { mode: 'set' });
-      todaySheet.getRange(RANGES.mtd).setNumberFormat('0.#');
+      const leaderboardValues = updateLeaderboardFromCounts_(
+        leaderboardRange,
+        countsByFullName,
+        { mode: 'set' }
+      );
+      todaySheet.getRange(leaderboardRanges.mtd).setNumberFormat('0.#');
       toastInfo('Updating leaderboard counts...', 'Working (5/7)');
-      reapplyCF({ throwOnError: true });
+      reapplyCF({
+        throwOnError: true,
+        context: { sheets, leaderboardRanges, leaderboardValues },
+      });
       toastInfo('Reapplying conditional formatting...', 'Working (6/7)');
       toastInfo('Refreshing monthly analytics...', 'Working (7/7)');
-      const analyticsResult = refreshAnalyticsInternal(sheets);
+      const analyticsResult = refreshAnalyticsInternal(sheets, snapshot);
 
       return {
         status: 'complete',

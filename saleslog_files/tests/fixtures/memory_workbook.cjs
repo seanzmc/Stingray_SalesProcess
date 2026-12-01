@@ -99,7 +99,7 @@ function sheetApi(book, id) {
         getRow: () => row,
         getColumn: () => col,
         getValue() { book.read(); return data().values[row - 1][col - 1]; },
-        getValues() { book.read(); return clone(take(data().values)); },
+        getValues() { book.read(); if (book.reads) book.reads.push(`${data().name}.getValues:${col}`); return clone(take(data().values)); },
         getNotes() { book.read(); return clone(take(data().notes)); },
         getFontColors: () => take(data().values).map(r => r.map(() => '#000000')),
         getBackgrounds: () => take(data().values).map(r => r.map(() => '#ffffff')),

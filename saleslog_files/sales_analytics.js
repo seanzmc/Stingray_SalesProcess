@@ -244,6 +244,7 @@ function invalidateAnalyticsCache() {
  * Used by recalcMtdFromMonthly().
  *
  * @param {Object} sheets - Sheet references from getSheets()
+ * @param {Object} [snapshot] - A:N snapshot the caller already read
  * @returns {Object} Result object with structure:
  *   {
  *     success: boolean,
@@ -251,13 +252,13 @@ function invalidateAnalyticsCache() {
  *     error: string|null   // Error message if failed
  *   }
  */
-function refreshAnalyticsInternal(sheets) {
+function refreshAnalyticsInternal(sheets, snapshot = null) {
   try {
     // Invalidate cache
     invalidateAnalyticsCache();
 
     // Calculate analytics
-    const analytics = calculateMonthlyAnalytics();
+    const analytics = calculateMonthlyAnalytics(snapshot);
 
     if (!analytics) {
       return {

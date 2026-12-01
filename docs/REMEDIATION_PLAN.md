@@ -84,6 +84,8 @@ Start with the recovery defects that can lose a sale or prevent yesterday’s wo
 
 ## 6. Reduce repeated work and trim the core file
 
+**Status:** First item implemented locally on 2026-11-28; the rest not started. All twelve Node test files pass. Not committed or pushed. Manual recalculation now reads MONTHLY's A:N once instead of three times and SALESPEOPLE three times instead of four, with output identical to the `69cf83a` baseline on the same fixture. Rollover, rollback, and recovery size the leaderboard once and pass it to conditional formatting. The three archive columns were already resized together in step 2.
+
 - [ ] Share one A:N snapshot for manual MTD and analytics. Preserve the manual fallback for sheets without merged date headers and the fresh reads that verify a pending clear. Compute leaderboard ranges once per operation and resize the three archive columns together. Compare report output and Sheets call counts on the same fixture.
 - [ ] Consolidate the row-activity predicates, highlight-clearing loops, and new/used salesperson accumulation. Simplify the unused leaderboard add mode and unreachable checkpoint fallback after their callers are covered. Extract cohesive steps from `processDaily` only as those steps change. Keep the four menu handler names and legacy checkpoint readers.
 - [ ] Remove the unused `onOpen` lookups, color cache key, unused threshold and range metadata, and the single-call conditional-format wrapper. Check installed triggers, button assignments, and sheet formulas before deleting either global logging helper.

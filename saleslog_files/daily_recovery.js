@@ -4,8 +4,11 @@ function _rebuildDailyReports(sheets, snapshot) {
   const {aliasMap} = getSalespersonMaps();
   const rows = collectMonthlyRowsWithDates_(sheets.monthly, snapshot).map(entry => entry.row);
   const counts = tallyCounts(rows, aliasMap, [{fiIdx:2,saleIdx:6},{fiIdx:9,saleIdx:13}]).counts;
-  updateLeaderboardFromCounts_(sheets.today.getRange(RANGES.leaderboard), counts, {mode:'set'});
-  reapplyCF({throwOnError:true});
+  // Sized once; each RANGES lookup would read SALESPEOPLE again.
+  const leaderboardRanges = getDynamicLeaderboardRanges();
+  const leaderboardValues = updateLeaderboardFromCounts_(
+    sheets.today.getRange(leaderboardRanges.leaderboard), counts, {mode:'set'});
+  reapplyCF({throwOnError:true, context:{sheets, leaderboardRanges, leaderboardValues}});
   invalidateAnalyticsCache();
   const analytics = calculateMonthlyAnalytics(snapshot);
   if (!analytics) throw new Error('Sales reports could not finish rebuilding. Daily processing will retry recovery on its next run.');
