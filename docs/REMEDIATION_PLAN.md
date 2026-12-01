@@ -49,7 +49,7 @@ Start with the recovery defects that can lose a sale or prevent yesterday’s wo
 
 ## 4. Correct dates, formatting, and entry limits
 
-**Verified 2026-11-28.** All six disposable-workbook checks and all 113 local tests passed. Production was inspected read-only.
+**Verified 2026-11-28.** All six disposable-workbook checks and all 113 local tests passed. Committed locally as `398cbc4`. Production was inspected read-only.
 
 - [x] Anchor the three-month average to the first day of the month. Test March 31 with February, January, and December totals of 12, 6, and 0. The result must be 6. Include a year boundary.
 - [x] Replace only conditional-format rules identifiable by the script’s own E/L formula and data-entry range. Accept shifted row numbers so debris from commit `6bbd568` does not return, and stop using colors as evidence of ownership. Verify that daily formatting updates its stock warnings and preserves an unrelated user rule with the same colors.
@@ -69,7 +69,7 @@ Start with the recovery defects that can lose a sale or prevent yesterday’s wo
 
 ## 5. Align sales totals
 
-**Verified 2026-11-28.** All eight sales-credit cases passed in the private workbook. All 119 local tests passed, including direct HOUSE credit, a standalone unknown code, and a split with a missing second name. Step 5 is ready to commit. [Sales-credit tests](../saleslog_files/tests/sales_credit.test.cjs)
+**Verified 2026-11-28.** All eight sales-credit cases passed in the private workbook. All 119 local tests passed, including direct HOUSE credit, a standalone unknown code, and a split with a missing second name. Committed locally as `69cf83a`. [Sales-credit tests](../saleslog_files/tests/sales_credit.test.cjs)
 
 **Decision (2026-11-28):** unassigned credit goes to HOUSE, and the salesperson cell is still flagged with the warning color. No three-way splits: three or more names give the whole unit to HOUSE. A blank salesperson goes to HOUSE. The live SALESPEOPLE sheet has a House entry whose aliases cover desk managers and others without individual credit; those aliases assign credit to House without a flag.
 
@@ -84,14 +84,24 @@ Start with the recovery defects that can lose a sale or prevent yesterday’s wo
 
 ## 6. Reduce repeated work and trim the core file
 
-**Status:** First item implemented locally on 2026-11-28; the rest not started. All twelve Node test files pass. Not committed or pushed. Manual recalculation now reads MONTHLY's A:N once instead of three times and SALESPEOPLE three times instead of four, with output identical to the `69cf83a` baseline on the same fixture. Rollover, rollback, and recovery size the leaderboard once and pass it to conditional formatting. The three archive columns were already resized together in step 2.
+**Item 1 verified 2026-12-01.** Commit `94d4c0a` shares the sales snapshot between manual MTD and analytics. Commit `7124456` fixes stale analytics after the last sale is removed. All 125 local tests passed. Both commits are local. Only the disposable workbook received the updated script.
 
-- [ ] Share one A:N snapshot for manual MTD and analytics. Preserve the manual fallback for sheets without merged date headers and the fresh reads that verify a pending clear. Compute leaderboard ranges once per operation and resize the three archive columns together. Compare report output and Sheets call counts on the same fixture.
-- [ ] Consolidate the row-activity predicates, highlight-clearing loops, and new/used salesperson accumulation. Simplify the unused leaderboard add mode and unreachable checkpoint fallback after their callers are covered. Extract cohesive steps from `processDaily` only as those steps change. Keep the four menu handler names and legacy checkpoint readers.
+- [x] Share one A:N snapshot for manual MTD and analytics. Preserve the manual fallback for sheets without merged date headers and the fresh reads that verify a pending clear. Compute leaderboard ranges once per operation and resize the three archive columns together. Compare report output and Sheets call counts on the same fixture.
+- [x] Consolidate the row-activity predicates, highlight-clearing loops, and new/used salesperson accumulation. Simplify the unused leaderboard add mode and unreachable checkpoint fallback after their callers are covered. Extract cohesive steps from `processDaily` only as those steps change. Keep the four menu handler names and legacy checkpoint readers.
 - [ ] Remove the unused `onOpen` lookups, color cache key, unused threshold and range metadata, and the single-call conditional-format wrapper. Check installed triggers, button assignments, and sheet formulas before deleting either global logging helper.
 - [ ] Remove analytics cache work that every active path immediately invalidates, version retained cache keys, and redact employee names from duplicate-alias logs. Migrate deprecated color reads with a visual comparison of theme and fixed colors.
 - [ ] Update `CLAUDE.md`, which still describes the removed Recon export and says no tests exist.
 - [ ] Optional: test the narrower `spreadsheets.currentonly` scope in its own change using an editor authorized with that scope. Exercise all four menu commands, including archive creation, before adopting it. [Manifest](../saleslog_files/appsscript.json) · [Google Sheet authorization reference](https://developers.google.com/apps-script/reference/spreadsheet/sheet)
+
+**Sheet reads.** On the same local fixture, manual recalculation reduced `MONTHLY` sales reads from three to one and `SALESPEOPLE` reads from four to three. Rollover, rollback, and recovery reuse the leaderboard ranges for conditional formatting. Step 2 already grouped the three archive column resizes. [Recalculation regression tests](../saleslog_files/tests/recalc_reads.test.cjs)
+
+**Disposable workbook.** With merged or unmerged date headers, **Recalculate Sales Numbers** reported 5 new and 5 used sales over 2 selling days. The leaderboard credited House 7, Ann 2.5, and Bob 0.5. Across all 15 tabs, the populated workbook matched the `69cf83a` baseline in values, formulas, and formatting except for the **Last Updated** timestamp in `MONTHLY!T7`.
+
+After all sales were removed from the test copies, recalculation reset the seeded total in `MONTHLY!T5` from 99 to 0 with either header layout. It zeroed the leaderboard, cleared stale salesperson rows, and applied the zero-MTD conditional formatting. The test copies were removed, the original tabs and checkpoints were preserved, and the disposable bound script matched all 12 candidate files.
+
+**Item 2 verified 2026-12-01.** On disposable workbook copies, daily logging, a second run, and manual recalculation matched `7124456` for sales rows, salesperson credit, analytics, and cell colors. Two new and two used deliveries counted as one selling day. House received 2.5 credits, Ann 1, and Bob 0.5. The pending-sale and salesperson warnings appeared in the expected cells, stale warning colors cleared, and the trade color survived.
+
+Rollback after an interrupted MONTHLY write replaced stale leaderboard counts of 99 with the original totals and kept the fifth sale on TODAY. After a second interruption, the sale was moved from row 7 to row 8 on TODAY. Recovery cleared row 8 and retained exactly one MONTHLY copy through another retry. The final report showed 3 new and 2 used deliveries over the same selling day. Both checkpoints were clear and the archive count was unchanged. All 130 local tests passed, including the four menu handlers and recovery from legacy checkpoints. [Recovery tests](../saleslog_files/tests/daily_recovery.test.cjs) · [Sales-credit tests](../saleslog_files/tests/sales_credit.test.cjs)
 
 ## Verification and rollout
 

@@ -7,7 +7,7 @@ function _rebuildDailyReports(sheets, snapshot) {
   // Sized once; each RANGES lookup would read SALESPEOPLE again.
   const leaderboardRanges = getDynamicLeaderboardRanges();
   const leaderboardValues = updateLeaderboardFromCounts_(
-    sheets.today.getRange(leaderboardRanges.leaderboard), counts, {mode:'set'});
+    sheets.today.getRange(leaderboardRanges.leaderboard), counts);
   reapplyCF({throwOnError:true, context:{sheets, leaderboardRanges, leaderboardValues}});
   invalidateAnalyticsCache();
   const analytics = calculateMonthlyAnalytics(snapshot);
@@ -20,7 +20,7 @@ function _rebuildDailyReports(sheets, snapshot) {
  * original position. Further identical rows are separate entries.
  */
 function _findSavedDailyRows(savedRows, today) {
-  const hashes = today.map(row => dailyRowHasActivity_(row) ? generateRowHash_(row) : '');
+  const hashes = today.map(row => rowHasSalesActivity_(row) ? generateRowHash_(row) : '');
   const owned = new Set();
   const displaced = [];
   savedRows.forEach(source => {
@@ -106,9 +106,10 @@ function _readDailyRecoveryEvidence(monthlySheet, snapshot, checkpoint, markerRo
   let dateValue = '';
   values.forEach((row, index) => {
     const isNumber = !(row[0] instanceof Date) && Number.isFinite(Number(row[0]));
+    const hasActivity = rowHasSalesActivity_(row);
     if (headers.has(index + 1)) dateValue = row[0];
-    else if (!dailyRowHasActivity_(row) && !isBlank(row[0]) && !isNumber) dateValue = row[0];
-    if (dailyRowHasActivity_(row)) rows.push({row, dateValue});
+    else if (!hasActivity && !isBlank(row[0]) && !isNumber) dateValue = row[0];
+    if (hasActivity) rows.push({row, dateValue});
   });
   let hasMarkedData = false;
   const emptyTailRows = [];
@@ -179,7 +180,10 @@ function _reconcileDailyCheckpoint(sheets, checkpoint) {
     sheets.today.getRangeList(plan.clearRows.map(row => `B${row}:N${row}`)).clearContent();
     SpreadsheetApp.flush();
     const cleared = range.getValues();
-    if (plan.clearRows.some(row => dailyRowHasActivity_(cleared[row - 2]))) {
+    if (plan.clearRows.some(sheetRow => {
+      const row = cleared[sheetRow - 2];
+      return !row || rowHasSalesActivity_(row);
+    })) {
       throw new Error('TODAY clear verification failed during automatic recovery.');
     }
     if (!updateCheckpoint('ANALYTICS_PENDING')) throw new Error('Could not checkpoint the completed TODAY clear.');

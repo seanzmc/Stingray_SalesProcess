@@ -47,7 +47,7 @@ function _rollbackUnclearedDaily() {
   // Sized once; each RANGES lookup would read SALESPEOPLE again.
   const leaderboardRanges = getDynamicLeaderboardRanges();
   const leaderboardValues = updateLeaderboardFromCounts_(
-    sheets.today.getRange(leaderboardRanges.leaderboard), counts, {mode:'set'});
+    sheets.today.getRange(leaderboardRanges.leaderboard), counts);
   reapplyCF({throwOnError:true, context:{sheets, leaderboardRanges, leaderboardValues}});
   if (!updateCheckpoint('PRE_MONTHLY_WRITE')) throw new Error('Could not save completed rollback.');
   console.info('DAILY_ROLLBACK_COMPLETED: verified new MONTHLY block removed; TODAY preserved; leaderboard rebuilt.');

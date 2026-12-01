@@ -166,3 +166,15 @@ test('a day logged in two runs counts as one selling day', () => {
     header('10/31/2026'), row(1, 'd'), header(''), row(1, 'e')];
   assert.equal(t.c.processMonthlyDataForAnalytics(data, {}).sellingDays, 3);
 });
+
+test('only sales cells in B:G or I:N make a row active', () => {
+  const {c} = setup();
+  for (const row of [undefined, null, [], [1], [1, ' ', 0, false, null, '', '', 2]]) {
+    assert.equal(c.rowHasSalesActivity_(row), false);
+  }
+  for (let column = 0; column < 15; column++) {
+    const row = Array(column + 1).fill('');
+    row[column] = 'entered';
+    assert.equal(c.rowHasSalesActivity_(row), column !== 0 && column !== 7 && column !== 14);
+  }
+});

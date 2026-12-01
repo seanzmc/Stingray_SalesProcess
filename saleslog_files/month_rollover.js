@@ -114,7 +114,7 @@ function _confirmRollover(ui, pending, target) {
 /** Sales that would be counted in a different month than their date. */
 function _getRolloverWarnings(sheets, target) {
   const warnings = [];
-  const waiting = sheets.today.getRange(RANGES.dailyData).getValues().filter(dailyRowHasActivity_).length;
+  const waiting = sheets.today.getRange(RANGES.dailyData).getValues().filter(rowHasSalesActivity_).length;
   if (waiting) warnings.push(
     `TODAY still has ${waiting} unlogged row(s). They stay on TODAY and will be logged in the new month. ` +
     `To count them in ${target.month}, choose No and log them first.`

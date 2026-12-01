@@ -335,31 +335,17 @@ function processMonthlyDataForAnalytics(monthlyData, aliasMap) {
         metrics.sellingDays = sellingDates.size;
       }
 
-      // Process New Car Section (columns B-G, array indices 1-6)
-      const newFI = String(row[2] || '')
-        .trim()
-        .toUpperCase(); // Col C (index 2)
-      const newSalesperson = String(row[6] || '').trim(); // Col G (index 6)
-
-      // A blank salesperson still delivered a unit; its credit goes to HOUSE.
-      if (isValidFIFlag(newFI)) {
-        processNewSale(newSalesperson, metrics, aliasMap);
-        metrics.deliveredRowsProcessed++;
+      const newDelivered = isValidFIFlag(String(row[2] || ''));
+      const usedDelivered = isValidFIFlag(String(row[9] || ''));
+      if (newDelivered) {
+        _accumulateSalespersonCredit(row[6], aliasMap, metrics, 'newCount');
+        metrics.totalNew++;
       }
-
-      // Process Used Car Section (columns I-N, array indices 8-13)
-      const usedFI = String(row[9] || '')
-        .trim()
-        .toUpperCase(); // Col J (index 9)
-      const usedSalesperson = String(row[13] || '').trim(); // Col N (index 13)
-
-      if (isValidFIFlag(usedFI)) {
-        processUsedSale(usedSalesperson, metrics, aliasMap);
-        if (!isValidFIFlag(newFI)) {
-          // Only increment if not already counted from new section
-          metrics.deliveredRowsProcessed++;
-        }
+      if (usedDelivered) {
+        _accumulateSalespersonCredit(row[13], aliasMap, metrics, 'usedCount');
+        metrics.totalUsed++;
       }
+      if (newDelivered || usedDelivered) metrics.deliveredRowsProcessed++;
     } catch (e) {
       logWarning('processMonthlyDataForAnalytics', 'Error processing row', {
         row: index + 2,
@@ -371,66 +357,19 @@ function processMonthlyDataForAnalytics(monthlyData, aliasMap) {
   return metrics;
 }
 
-/**
- * Processes a single new car sale
- * Handles split sales by dividing credit (0.5 each for "John/Jane")
- * Updates metrics.totalNew and metrics.salespersonAccumulator
- *
- * @param {string} salespersonInput - Raw salesperson input from sheet (may contain "/" for splits)
- * @param {Object} metrics - Metrics accumulator object to update
- * @param {Object} aliasMap - Alias to full name mapping
- * @returns {void}
- */
-function processNewSale(salespersonInput, metrics, aliasMap) {
+/** Adds the delivered side's shares to the matching salesperson counters. */
+function _accumulateSalespersonCredit(salespersonInput, aliasMap, metrics, countField) {
   applySplitSalespersonInput_(
     salespersonInput,
     aliasMap,
-    (fullName, increment) => {
+    (fullName, share) => {
       if (!metrics.salespersonAccumulator[fullName]) {
-        metrics.salespersonAccumulator[fullName] = {
-          newCount: 0,
-          usedCount: 0,
-        };
+        metrics.salespersonAccumulator[fullName] = {newCount: 0, usedCount: 0};
       }
-      metrics.salespersonAccumulator[fullName].newCount += increment;
-      metrics.totalNew += increment;
+      metrics.salespersonAccumulator[fullName][countField] += share;
     },
     (unknown) => {
-      if (!metrics.unknownSalespeople.includes(unknown)) {
-        metrics.unknownSalespeople.push(unknown);
-      }
-    }
-  );
-}
-
-/**
- * Processes a single used car sale
- * Handles split sales by dividing credit (0.5 each for "John/Jane")
- * Updates metrics.totalUsed and metrics.salespersonAccumulator
- *
- * @param {string} salespersonInput - Raw salesperson input from sheet (may contain "/" for splits)
- * @param {Object} metrics - Metrics accumulator object to update
- * @param {Object} aliasMap - Alias to full name mapping
- * @returns {void}
- */
-function processUsedSale(salespersonInput, metrics, aliasMap) {
-  applySplitSalespersonInput_(
-    salespersonInput,
-    aliasMap,
-    (fullName, increment) => {
-      if (!metrics.salespersonAccumulator[fullName]) {
-        metrics.salespersonAccumulator[fullName] = {
-          newCount: 0,
-          usedCount: 0,
-        };
-      }
-      metrics.salespersonAccumulator[fullName].usedCount += increment;
-      metrics.totalUsed += increment;
-    },
-    (unknown) => {
-      if (!metrics.unknownSalespeople.includes(unknown)) {
-        metrics.unknownSalespeople.push(unknown);
-      }
+      if (!metrics.unknownSalespeople.includes(unknown)) metrics.unknownSalespeople.push(unknown);
     }
   );
 }

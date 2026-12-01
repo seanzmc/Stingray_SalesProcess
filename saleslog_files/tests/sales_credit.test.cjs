@@ -79,6 +79,18 @@ test('the salesperson cell is flagged exactly when credit went to HOUSE unassign
   }
 });
 
+test('two delivered sides count as one processed row and keep separate salesperson credits', () => {
+  const t = context();
+  const {aliasMap} = t.c.getSalespersonMaps();
+  const both = [...side('ann/bob').slice(0, 7), ...used.slice(7)];
+  const result = t.c.processMonthlyDataForAnalytics([both, pending], aliasMap);
+  assert.equal(result.deliveredRowsProcessed, 1);
+  assert.deepEqual([result.totalNew, result.totalUsed], [1, 1]);
+  assert.deepEqual(plain(result.salespersonAccumulator), {
+    Ann: {newCount: 0.5, usedCount: 0}, Bob: {newCount: 0.5, usedCount: 1},
+  });
+});
+
 test('a SALESPEOPLE entry named House receives HOUSE credit and joins the leaderboard', () => {
   const t = context();
   t.sheet('SALESPEOPLE').values[3][0] = 'House';

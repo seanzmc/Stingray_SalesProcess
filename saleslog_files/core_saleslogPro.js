@@ -822,9 +822,7 @@ function tallyCounts(rows, aliasMap, sides) {
   return { counts, unknownInputs };
 }
 
-function updateLeaderboardFromCounts_(leaderboardRange, countsByFullName, options) {
-  const opts = options || {};
-  const mode = opts.mode || 'add';
+function updateLeaderboardFromCounts_(leaderboardRange, countsByFullName) {
   const values = leaderboardRange.getValues();
 
   values.forEach((row) => {
@@ -832,13 +830,7 @@ function updateLeaderboardFromCounts_(leaderboardRange, countsByFullName, option
     const raw = countsByFullName && Object.prototype.hasOwnProperty.call(countsByFullName, name)
       ? countsByFullName[name]
       : 0;
-    const count = Number(raw) || 0;
-
-    if (mode === 'add') {
-      if (count) row[1] = (Number(row[1]) || 0) + count;
-    } else {
-      row[1] = count;
-    }
+    row[1] = Number(raw) || 0;
   });
 
   values.sort(
@@ -868,19 +860,7 @@ function summarizeRows(rows) {
           .trim()
           .toUpperCase()
         : '';
-    const newHasContent =
-      row.length > 1 &&
-      row
-        .slice(1, Math.min(7, row.length))
-        .some((val) => val && String(val).trim() !== '');
-    const usedHasContent =
-      row.length > 8 &&
-      row
-        .slice(8, Math.min(14, row.length))
-        .some((val) => val && String(val).trim() !== '');
-    let newDelivered = isValidFIFlag(newFi) && newHasContent;
-    let usedDelivered = isValidFIFlag(usedFi) && usedHasContent;
-    if (newDelivered) {
+    if (isValidFIFlag(newFi)) {
       newCount++;
       const tradeNew =
         row.length > 5
@@ -890,7 +870,7 @@ function summarizeRows(rows) {
           : '';
       if (tradeNew && tradeNew !== 'NT') tradeCount++;
     }
-    if (usedDelivered) {
+    if (isValidFIFlag(usedFi)) {
       usedCount++;
       const tradeUsed =
         row.length > 12
@@ -965,19 +945,13 @@ function normalizeDealDateIso_(dealDateDisplay) {
   return '';
 }
 
+function _sectionHasSalesActivity(row, start, end) {
+  return row.slice(start, end).some((value) => value && String(value).trim() !== '');
+}
+
 function rowHasSalesActivity_(row) {
   if (!row || !row.length) return false;
-  const hasNewActivity =
-    row.length > 1 &&
-    row
-      .slice(1, Math.min(7, row.length))
-      .some((val) => val && String(val).trim() !== '');
-  const hasUsedActivity =
-    row.length > 8 &&
-    row
-      .slice(8, Math.min(14, row.length))
-      .some((val) => val && String(val).trim() !== '');
-  return hasNewActivity || hasUsedActivity;
+  return _sectionHasSalesActivity(row, 1, 7) || _sectionHasSalesActivity(row, 8, 14);
 }
 
 function _findMonthlyDateHeaderRows(monthlySheet, lastRow) {
@@ -1088,11 +1062,7 @@ function processCarSection(
       ? String(rowData[salespersonIndex] || '').trim()
       : '';
   const isDelivered = isValidFIFlag(fiFlag);
-  const hasData =
-    rowData.length > dataStartIndex &&
-    rowData
-      .slice(dataStartIndex, dataEndIndex)
-      .some((cell) => cell && String(cell).trim() !== '');
+  const hasData = _sectionHasSalesActivity(rowData, dataStartIndex, dataEndIndex);
 
   if (hasData && !isDelivered) {
     // Non-delivered deal with data: highlight entire section (except trade column at index 4)
@@ -1212,15 +1182,7 @@ function clearAllHighlights(
   nonDeliveredColorUpper,
   salespersonErrorColorUpper
 ) {
-  for (let k = 0; k < 6; k++) {
-    if (
-      k !== 4 &&
-      originalBackgroundRow[k] &&
-      originalBackgroundRow[k].toUpperCase() === nonDeliveredColorUpper
-    ) {
-      sectionBgRow[k] = null;
-    }
-  }
+  clearNonDeliveredHighlight(sectionBgRow, originalBackgroundRow, nonDeliveredColorUpper);
 
   if (
     originalBackgroundRow[5] &&
@@ -1788,7 +1750,7 @@ function getLegacyMonthlyWrittenBlock_(
   const rows = monthlySheet
     .getRange(dataInsertRow, 1, rowCount, 14)
     .getValues();
-  if (rows.some((row) => !dailyRowHasActivity_(row))) {
+  if (rows.some((row) => !rowHasSalesActivity_(row))) {
     throw new Error('Legacy checkpoint MONTHLY block contains an empty sales row.');
   }
 
@@ -1818,7 +1780,7 @@ function matchLegacyMonthlyWrittenSourceRows_(
 ) {
   const candidatesByHash = new Map();
   (allDailyData || []).forEach((row, index) => {
-    if (!dailyRowHasActivity_(row)) return;
+    if (!rowHasSalesActivity_(row)) return;
     const rowHash = generateDataHash([row]);
     if (!candidatesByHash.has(rowHash)) candidatesByHash.set(rowHash, []);
     candidatesByHash.get(rowHash).push({
@@ -2053,7 +2015,7 @@ function _assertNoOverflowSales(todaySheet) {
   const rows = todaySheet
     .getRange(firstRow, 1, rowCount, 14)
     .getValues()
-    .map((row, index) => (dailyRowHasActivity_(row) ? firstRow + index : 0))
+    .map((row, index) => (rowHasSalesActivity_(row) ? firstRow + index : 0))
     .filter((row) => row);
   if (!rows.length) return;
   throw new Error(
@@ -2063,11 +2025,36 @@ function _assertNoOverflowSales(todaySheet) {
   );
 }
 
-function dailyRowHasActivity_(row) {
-  return (
-    row.slice(1, 7).some((cell) => cell && String(cell).trim() !== '') ||
-    row.slice(8, 14).some((cell) => cell && String(cell).trim() !== '')
-  );
+/** Select the verified MONTHLY block, checkpoint-owned TODAY rows, or a fresh day's sales. */
+function _readDailyLogSource(sheets, checkpoint) {
+  const range = sheets.today.getRange(RANGES.dailyData);
+  const dailyValues = range.getValues();
+  const firstRow = range.getRow();
+  const block = checkpoint && findMonthlyCheckpointBlock_(sheets.monthly, checkpoint);
+  if (block) {
+    const lastRow = block.dataInsertRow + block.rows.length - 1;
+    Logger.log(`Resuming checkpoint from existing MONTHLY rows ${block.dataInsertRow}-${lastRow}.`);
+    return {dailyValues, firstRow, rows: block.rows, fontColors: [], backgrounds: []};
+  }
+
+  const fontColors = range.getFontColors();
+  const backgrounds = range.getBackgrounds();
+  if (checkpoint) {
+    const saved = selectCheckpointSourceRows_(
+      dailyValues, fontColors, backgrounds, firstRow, checkpoint
+    );
+    return {dailyValues, firstRow, ...saved};
+  }
+
+  const selected = {dailyValues, firstRow, rows: [], fontColors: [], backgrounds: [], sourceRows: []};
+  dailyValues.forEach((row, index) => {
+    if (!rowHasSalesActivity_(row)) return;
+    selected.rows.push([...row]);
+    selected.fontColors.push(fontColors[index]);
+    selected.backgrounds.push(backgrounds[index]);
+    selected.sourceRows.push({sheetRow: firstRow + index, dataHash: generateRowHash_(row)});
+  });
+  return selected;
 }
 
 function selectCheckpointSourceRows_(
@@ -2136,7 +2123,7 @@ function reconcileTodayClear_(todaySheet, checkpoint, monthlySheet) {
       return;
     }
 
-    if (dailyRowHasActivity_(currentRow)) conflicts.push(sourceRow.sheetRow);
+    if (rowHasSalesActivity_(currentRow)) conflicts.push(sourceRow.sheetRow);
   });
 
   if (conflicts.length) {
@@ -2167,7 +2154,8 @@ function reconcileTodayClear_(todaySheet, checkpoint, monthlySheet) {
   const unclearedRows = checkpoint.sourceRows
     .filter((sourceRow) => {
       const rowIndex = sourceRow.sheetRow - startRow;
-      return dailyRowHasActivity_(verifiedValues[rowIndex]);
+      const row = verifiedValues[rowIndex];
+      return !row || rowHasSalesActivity_(row);
     })
     .map((sourceRow) => sourceRow.sheetRow);
   if (unclearedRows.length) {
@@ -2468,63 +2456,6 @@ function processDaily(options = {}) {
 
       trace.next('daily_read_and_validation');
       if (!operationCheckpoint) _assertNoOverflowSales(sheets.today);
-      const dailyRange = sheets.today.getRange(RANGES.dailyData); // A2:N51
-      const allDailyData = dailyRange.getValues();
-      const allDailyFontColors = dailyRange.getFontColors(); // *** NEW: Get font colors ***
-      const allDailyBackgrounds = dailyRange.getBackgrounds(); // *** NEW: Get background colors ***
-
-      let rowsToLogToMonthly = [];
-      let fontColorsToLogToMonthly = []; // *** NEW: Array for corresponding font colors ***
-      let backgroundsToLogToMonthly = []; // *** NEW: Array for corresponding background colors ***
-      const sourceRowIdentities = [];
-      const dailyStartRow = dailyRange.getRow();
-
-      // A crash can leave a complete, checkpoint-marked MONTHLY block while
-      // TODAY has already been cleared or edited. Prefer that verified durable
-      // block before requiring the original TODAY source rows.
-      const recoveredMonthlyBlock = operationCheckpoint
-        ? findMonthlyCheckpointBlock_(sheets.monthly, operationCheckpoint)
-        : null;
-
-      if (recoveredMonthlyBlock) {
-        rowsToLogToMonthly = recoveredMonthlyBlock.rows.map((row) => [...row]);
-        Logger.log(
-          `Resuming checkpoint from existing MONTHLY rows ${
-            recoveredMonthlyBlock.dataInsertRow
-          }-${
-            recoveredMonthlyBlock.dataInsertRow +
-            recoveredMonthlyBlock.rows.length -
-            1
-          }.`
-        );
-      } else if (
-        operationCheckpoint &&
-        operationCheckpoint.phase !== 'TODAY_CLEAR_PENDING'
-      ) {
-        const selectedSource = selectCheckpointSourceRows_(
-          allDailyData,
-          allDailyFontColors,
-          allDailyBackgrounds,
-          dailyStartRow,
-          operationCheckpoint
-        );
-        rowsToLogToMonthly = selectedSource.rows;
-        fontColorsToLogToMonthly = selectedSource.fontColors;
-        backgroundsToLogToMonthly = selectedSource.backgrounds;
-      } else if (!operationCheckpoint) {
-        allDailyData.forEach((row, index) => {
-          if (dailyRowHasActivity_(row)) {
-            rowsToLogToMonthly.push([...row]);
-            fontColorsToLogToMonthly.push([...allDailyFontColors[index]]);
-            backgroundsToLogToMonthly.push([...allDailyBackgrounds[index]]);
-            sourceRowIdentities.push({
-              sheetRow: dailyStartRow + index,
-              dataHash: generateRowHash_(row),
-            });
-          }
-        });
-      }
-
       if (
         operationCheckpoint &&
         operationCheckpoint.phase === 'TODAY_CLEAR_PENDING'
@@ -2539,25 +2470,8 @@ function processDaily(options = {}) {
         return;
       }
 
-      if (!rowsToLogToMonthly.length && operationCheckpoint) {
-        const recoveredBlock = findMonthlyCheckpointBlock_(
-          sheets.monthly,
-          operationCheckpoint
-        );
-        if (!recoveredBlock) {
-          throw new Error(
-            `Checkpoint ${operationCheckpoint.operationId || '(legacy)'} cannot be resumed: ` +
-              'TODAY data is empty and no matching MONTHLY block exists.'
-          );
-        }
-        rowsToLogToMonthly = recoveredBlock.rows.map((row) => [...row]);
-        Logger.log(
-          `Resuming checkpoint from existing MONTHLY rows ${recoveredBlock.dataInsertRow}-${
-            recoveredBlock.dataInsertRow + recoveredBlock.rows.length - 1
-          }.`
-        );
-      }
-
+      const source = _readDailyLogSource(sheets, operationCheckpoint);
+      let rowsToLogToMonthly = source.rows;
       if (!rowsToLogToMonthly.length) {
         pendingAlert = {
           title: 'Process Complete',
@@ -2600,7 +2514,7 @@ function processDaily(options = {}) {
             dateIso: dateIso,
             rowCount: rowsToLogToMonthly.length,
             rows: rowsToLogToMonthly,
-            sourceRows: sourceRowIdentities,
+            sourceRows: source.sourceRows,
             monthlySheetId: sheets.monthly.getSheetId(),
           })
         ) {
@@ -2615,7 +2529,6 @@ function processDaily(options = {}) {
         row[0] = index + 1;
         return row;
       });
-      // Note: fontColorsToLogToMonthly does not need Column A modified, it's just colors.
 
       const numRowsToInsert = rowsToLogToMonthly.length;
       const numColsToInsert = 14;
@@ -2719,7 +2632,7 @@ function processDaily(options = {}) {
 
       const { aliasMap, displayCodeMap } = getSalespersonMaps();
       errorSheetRows = _formatDailyMonthlyRows(sheets.monthly, rowsToLogToMonthly,
-        dataInsertRow, aliasMap, fontColorsToLogToMonthly, backgroundsToLogToMonthly);
+        dataInsertRow, aliasMap, source.fontColors, source.backgrounds);
 
       // Update checkpoint: MONTHLY data written successfully
       if (
@@ -2758,7 +2671,7 @@ function processDaily(options = {}) {
       );
       const leaderboardRanges = getDynamicLeaderboardRanges();
       const lbRange = sheets.today.getRange(leaderboardRanges.leaderboard);
-      const leaderboardValues = updateLeaderboardFromCounts_(lbRange, monthlyTally.counts, { mode: 'set' });
+      const leaderboardValues = updateLeaderboardFromCounts_(lbRange, monthlyTally.counts);
       sheets.today.getRangeList([leaderboardRanges.mtd, leaderboardRanges.avg]).setNumberFormat('0.#');
       reapplyCF({ throwOnError: true, context: {sheets, leaderboardRanges, leaderboardValues} });
 
@@ -2862,9 +2775,9 @@ function processDaily(options = {}) {
         summaryMsg += '\n\nPOSSIBLE DUPLICATES — logged and included in totals:\n' +
           duplicateWarnings.join('\n') + '\nYellow customer cells on MONTHLY contain matching-entry details.';
       }
-      const remainingCount = allDailyData.filter((row, index) =>
-        dailyRowHasActivity_(row) &&
-        !operationCheckpoint.sourceRows.some((source) => source.sheetRow === dailyStartRow + index)
+      const remainingCount = source.dailyValues.filter((row, index) =>
+        rowHasSalesActivity_(row) &&
+        !operationCheckpoint.sourceRows.some((saved) => saved.sheetRow === source.firstRow + index)
       ).length;
       if (remainingCount) {
         summaryTitle += ' — Run again for remaining sales';
@@ -3258,8 +3171,7 @@ function recalcMtdFromMonthly() {
 
       const leaderboardValues = updateLeaderboardFromCounts_(
         leaderboardRange,
-        countsByFullName,
-        { mode: 'set' }
+        countsByFullName
       );
       todaySheet.getRange(leaderboardRanges.mtd).setNumberFormat('0.#');
       toastInfo('Updating leaderboard counts...', 'Working (5/7)');

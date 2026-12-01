@@ -76,7 +76,6 @@ for (const hasSales of [false, true]) {
   t.c.prepareLegacyMonthlyWrittenCheckpoint_ = (_, cp) => cp;
   t.c.completeLegacyMonthlyWrittenCheckpoint_ = (_, cp) => cp;
   t.c.shouldSkipSundays = () => false;
-  t.c.dailyRowHasActivity_ = () => hasSales;
   t.c.generateDataHash = () => 'hash';
   t.c.createTimeoutManager = () => ({checkTime: () => false});
   t.c.createOperationCheckpoint = () => {throw new Error('Must not start writes');};

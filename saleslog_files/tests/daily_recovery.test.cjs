@@ -201,6 +201,44 @@ test('new date header keeps its year but displays month and day', () => {
   assert.equal(t.monthly.formats[row - 1][0], 'm/d');
 });
 
+test('retry with no saved row identities and no MONTHLY block preserves both sheets', () => {
+  const t = setup();
+  t.put(sale('waiting'));
+  t.killAt(DAY_1, 'PRE_MONTHLY_WRITE');
+  const checkpoint = {...t.checkpoint(), sourceRows: []};
+  t.setCheckpoint(checkpoint);
+  assert.throws(() => t.run(DAY_1), /missing TODAY row identities/);
+  assert.deepEqual(t.customers(), ['waiting']);
+  assert.deepEqual(t.logged(), []);
+  assert.deepEqual(t.checkpoint(), checkpoint);
+});
+
+for (const moved of [false, true]) {
+  test(`a missing TODAY readback row retains the pending clear (moved: ${moved})`, () => {
+    const t = setup();
+    t.put(sale('ann'));
+    if (moved) {
+      t.killAt(DAY_1, 'MONTHLY_WRITTEN');
+      t.put(null, sale('ann'));
+    }
+    const getRange = t.today.getRange.bind(t.today);
+    t.today.getRange = (...args) => {
+      const range = getRange(...args);
+      if (args[0] === 'A2:N101') {
+        const read = range.getValues;
+        range.getValues = () => t.checkpoint()?.phase === 'TODAY_CLEAR_PENDING' ? [] : read();
+      }
+      return range;
+    };
+    assert.throws(() => t.run(DAY_1), /clear verification failed/);
+    assert.equal(t.checkpoint().phase, 'TODAY_CLEAR_PENDING');
+    t.today.getRange = getRange;
+    t.run(DAY_2);
+    assert.equal(t.checkpoint(), null);
+    assert.deepEqual(t.logged(), [[DAY_1, 'ann']]);
+  });
+}
+
 for (const phase of ['PRE_MONTHLY_WRITE', 'MONTHLY_WRITE_STARTED']) {
   test(`identical older sale never causes an unlogged sale to be cleared (${phase})`, () => {
     const t = setup();
