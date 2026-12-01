@@ -38,7 +38,7 @@ function _clearRolloverCheckpoint() {
 function _assertNoPendingRollover() {
   const pending = _getRolloverCheckpoint();
   if (pending) throw new Error(
-    `Month rollover "${pending.archiveName}" is unfinished. Run Start New Month (Rollover) first. No sales were changed.`
+    `Month rollover "${pending.archiveName}" is unfinished. Run "${SALES_MENU_LABELS.rollover}" first. No sales were changed.`
   );
 }
 
@@ -379,7 +379,7 @@ function rolloverMonth() {
     let next = '';
     try {
       const pending = _getRolloverCheckpoint();
-      if (pending) next = '\n\nDaily logging is paused. Run Start New Month (Rollover) again to finish.';
+      if (pending) next = `\n\nDaily logging is paused. Run "${SALES_MENU_LABELS.rollover}" again to finish.`;
     } catch (readError) {
       logError('rolloverMonth.status', readError);
     }

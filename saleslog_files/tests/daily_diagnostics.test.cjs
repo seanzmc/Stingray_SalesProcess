@@ -232,7 +232,7 @@ console.log('PASS: a resumed TODAY clear goes directly to analytics.');
 {
   const t = setup();
   const menus = [];
-  const handlers = [];
+  const entries = [];
   let attached = false;
   let sheetLookups = 0;
   t.c.SpreadsheetApp.getActiveSpreadsheet = () => ({
@@ -245,9 +245,8 @@ console.log('PASS: a resumed TODAY clear goes directly to analytics.');
     createMenu: name => {
       menus.push(name);
       return {
-        addItem(label, handler) { handlers.push(handler); return this; },
-        addSeparator() { return this; },
-        addSubMenu() { return this; },
+        addItem(label, handler) { entries.push([label, handler]); return this; },
+        addSeparator() { entries.push('divider'); return this; },
         addToUi() { attached = true; },
       };
     },
@@ -255,8 +254,18 @@ console.log('PASS: a resumed TODAY clear goes directly to analytics.');
   t.c.onOpen();
   assert(attached);
   assert.equal(sheetLookups, 0, 'opening the menu does not need to look up any tabs');
-  assert.deepEqual(menus, ['SalesLog Tools', 'Sales Tools']);
-  assert.deepEqual(handlers, ['processDaily', 'recalcMtdFromMonthly', 'rolloverMonth', 'manualRefreshLeaderboard']);
-  for (const handler of handlers) assert.equal(typeof t.c[handler], 'function');
+  assert.deepEqual(menus, ['SalesLog Tools']);
+  assert.deepEqual(entries, [
+    ["Log Yesterday's Sales (TODAY to MONTHLY)", 'processDaily'],
+    'divider',
+    ['Recalc MONTHLY (after fixing errors)', 'recalcMtdFromMonthly'],
+    'divider',
+    ['Start New Month (archive and reset)', 'rolloverMonth'],
+    'divider',
+    ['Refresh Salespeople (roster changes)', 'manualRefreshLeaderboard'],
+  ]);
+  for (const entry of entries) {
+    if (Array.isArray(entry)) assert.equal(typeof t.c[entry[1]], 'function');
+  }
 }
 console.log('PASS: the spreadsheet menu exposes the four working sales commands.');

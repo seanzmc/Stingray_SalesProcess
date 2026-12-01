@@ -55,6 +55,12 @@
 // Module-scope constants & caches
 const CACHE = CacheService.getScriptCache();
 const CACHE_KEY_NAME_MAP = 'v1:SALESPEOPLE:maps';
+const SALES_MENU_LABELS = {
+  daily: "Log Yesterday's Sales (TODAY to MONTHLY)",
+  recalc: 'Recalc MONTHLY (after fixing errors)',
+  rollover: 'Start New Month (archive and reset)',
+  roster: 'Refresh Salespeople (roster changes)',
+};
 const sellingDaysCache = {};
 // Cached global reference for SpreadsheetApp's active spreadsheet
 const SS = SpreadsheetApp.getActive();
@@ -517,6 +523,7 @@ function computeThreeMonthAverageMap(names) {
  * - Recalculates 3-month averages from archived leaderboards
  * - Writes the active rows before clearing any surplus rows
  * - Reapplies conditional formatting for the updated range
+ * - Updates MONTHLY analytics from the same sales snapshot as the leaderboard
  *
  * @returns {{success: boolean, count: number, message: string}}
  */
@@ -525,11 +532,11 @@ function syncLeaderboardWithSalespeople() {
     return withScriptLock(_replaceLeaderboard, { suppressAlert: true });
   } catch (e) {
     logError('syncLeaderboardWithSalespeople', e);
-    throw new Error('Failed to synchronize leaderboard: ' + e.message);
+    throw e;
   }
 }
 
-/** Runs under the sales lock. Everything is read and built before TODAY changes. */
+/** Runs under the sales lock. Builds all leaderboard rows before TODAY changes. */
 function _replaceLeaderboard() {
   _assertNoPendingRollover();
   const sheets = getSheets();
@@ -537,16 +544,14 @@ function _replaceLeaderboard() {
   const salespeople = _readRosterNames(sheets.sales);
   const ranges = getDynamicLeaderboardRanges(salespeople.length);
 
-  let counts = {};
-  if (salespeople.length) {
-    // A changed roster can add names and aliases that the cache does not have.
-    invalidateSalespersonMapCache();
-    const { aliasMap } = getSalespersonMaps();
-    counts = tallyCounts(_readMonthlyMtdRows(sheets.monthly), aliasMap, [
-      { fiIdx: 2, saleIdx: 6 },
-      { fiIdx: 9, saleIdx: 13 },
-    ]).counts;
-  }
+  invalidateSalespersonMapCache();
+  const { aliasMap } = getSalespersonMaps();
+  const snapshot = _readMonthlySalesSnapshot(sheets.monthly);
+  const mtdRows = _readMonthlyMtdRows(sheets.monthly, snapshot.values);
+  const { counts } = tallyCounts(mtdRows, aliasMap, [
+    { fiIdx: 2, saleIdx: 6 },
+    { fiIdx: 9, saleIdx: 13 },
+  ]);
   const averages = computeThreeMonthAverageMap(salespeople);
   const rows = salespeople
     .map((name) => [name, counts[name] || 0, averages[name] || 0])
@@ -592,13 +597,17 @@ function _replaceLeaderboard() {
     context: { sheets, leaderboardRanges: ranges, leaderboardValues: rows },
   });
 
+  const analytics = refreshAnalyticsInternal(sheets, snapshot);
+  if (!analytics.success) {
+    throw new Error('Leaderboard updated, but MONTHLY analytics failed: ' + analytics.error);
+  }
   return {
     success: true,
     count: salespeople.length,
     message:
       salespeople.length > 0
-        ? `Leaderboard refreshed for ${salespeople.length} salespeople.`
-        : 'No salespeople found in SALESPEOPLE; leaderboard cleared.',
+        ? `MTD and monthly analytics refreshed for the updated roster (${salespeople.length} salespeople).`
+        : 'Roster empty. Leaderboard cleared and monthly analytics refreshed.',
   };
 }
 
@@ -2348,7 +2357,7 @@ function recoverAnalyticsForCheckpoint_(checkpoint) {
         recoveryAttempts: (checkpoint.recoveryAttempts || 0) + 1,
       });
       toastInfo(
-        'Analytics recovery failed. You can try "Recalculate MTD & Check Formats" from the menu to retry.',
+        `Analytics recovery failed. Use "${SALES_MENU_LABELS.recalc}" to recalculate the report.`,
         'Recovery Failed'
       );
       Logger.log('✗ Analytics recovery failed - no data generated');
@@ -2724,7 +2733,7 @@ function processDaily(options = {}) {
       if (analyticsSkipped) {
         throw new Error(
           'Sales processing finished, but analytics is still pending. ' +
-          'The checkpoint was retained; run Process Daily again to resume analytics.'
+          `The checkpoint was retained; run "${SALES_MENU_LABELS.daily}" again to resume analytics.`
         );
       }
 
@@ -2777,7 +2786,7 @@ function processDaily(options = {}) {
       ).length;
       if (remainingCount) {
         summaryTitle += ' — Run again for remaining sales';
-        summaryMsg += `\n\nThis run finished an earlier day. ${remainingCount} other TODAY row(s) are not logged yet. Run Log Yesterday's Sales again now.`;
+        summaryMsg += `\n\nThis run finished an earlier day. ${remainingCount} other TODAY row(s) are not logged yet. Run "${SALES_MENU_LABELS.daily}" again now.`;
       }
       pendingAlert = { title: summaryTitle, message: summaryMsg };
 
@@ -3228,19 +3237,15 @@ function recalcMtdFromMonthly() {
 function onOpen() {
   try {
     const ui = SpreadsheetApp.getUi();
-    const menu = ui.createMenu('SalesLog Tools');
-
-    const analyticsMenu = ui.createMenu('Sales Tools');
-    analyticsMenu
-      .addItem("Log Yesterday's Sales", 'processDaily')
+    ui.createMenu('SalesLog Tools')
+      .addItem(SALES_MENU_LABELS.daily, 'processDaily')
       .addSeparator()
-      .addItem('Recalculate Sales Numbers', 'recalcMtdFromMonthly')
+      .addItem(SALES_MENU_LABELS.recalc, 'recalcMtdFromMonthly')
       .addSeparator()
-      .addItem('Start New Month (Rollover)', 'rolloverMonth')
+      .addItem(SALES_MENU_LABELS.rollover, 'rolloverMonth')
       .addSeparator()
-      .addItem('Refresh Salespeople List', 'manualRefreshLeaderboard');
-
-    menu.addSubMenu(analyticsMenu).addToUi();
+      .addItem(SALES_MENU_LABELS.roster, 'manualRefreshLeaderboard')
+      .addToUi();
   } catch (e) {
     // Log error with full context for debugging
     try {
@@ -3250,7 +3255,7 @@ function onOpen() {
     // Notify user
     try {
       SpreadsheetApp.getActiveSpreadsheet().toast(
-        'Failed to create Sales Tools menu. Please refresh the page. If the problem persists, check the script logs.',
+        'Failed to create SalesLog Tools menu. Please refresh the page. If the problem persists, check the script logs.',
         'Menu Creation Error',
         10
       );

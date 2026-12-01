@@ -4,7 +4,7 @@ function _rollbackUnclearedDaily() {
   if (!cp) return '';
   if (!['PRE_MONTHLY_WRITE', 'MONTHLY_WRITE_STARTED', 'MONTHLY_WRITTEN',
     'TODAY_CLEAR_PENDING', 'ROLLBACK_PENDING'].includes(cp.phase)) {
-    return 'Sales are saved. Checkpoint retained; run Process Daily again to finish the remaining steps.';
+    return `Sales are saved. Checkpoint retained; run "${SALES_MENU_LABELS.daily}" again to finish the remaining steps.`;
   }
   if (cp.phase === 'TODAY_CLEAR_PENDING') {
     // Matching TODAY rows may be newer entries, so MONTHLY must keep its copy.

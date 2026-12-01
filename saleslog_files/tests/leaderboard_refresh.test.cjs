@@ -1,6 +1,9 @@
 /** Salesperson refresh and the shared sales lock, against the in-memory workbook. */
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const test = require('node:test');
+const vm = require('node:vm');
 const {setup, sale, clone} = require('./fixtures/memory_workbook.cjs');
 
 const MERGE = row => ({row, col: 1, rows: 1, cols: 14});
@@ -8,6 +11,7 @@ const MERGE = row => ({row, col: 1, rows: 1, cols: 14});
 /** Ann has seven delivered sales on MONTHLY and 7 MTD; Bob has one. */
 function start(names = ['Ann', 'Bob']) {
   const t = setup();
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'sales_analytics.js'), 'utf8'), t.c);
   const monthly = t.sheet('MONTHLY');
   for (let i = 1; i < monthly.values.length; i++) monthly.values[i].fill('');
   monthly.values[1][0] = '10/30/2026';
@@ -86,17 +90,39 @@ test('MONTHLY with no sales refreshes to zero', () => {
   }
 });
 
-test('a new alias counts immediately, despite a cached roster', () => {
+test('one refresh credits a new alias on both reports, despite a cached roster', () => {
   const t = start();
-  t.sheet('MONTHLY').values[9][6] = 'CY2';
+  const monthly = t.sheet('MONTHLY').values;
+  monthly[9][6] = 'CY2';
+  monthly[4][19] = 99;
+  monthly[10][18] = 'Removed rep';
   const removed = [];
   t.c.invalidateSalespersonMapCache = () => { removed.push(1); };
   const maps = t.c.getSalespersonMaps;
   t.c.getSalespersonMaps = () => removed.length ? maps() : {aliasMap: {ANN: 'Ann'}, displayCodeMap: {}};
   roster(t, ['Ann', 'Cy']);
   t.sheet('SALESPEOPLE').values[2][1] = 'cy2';
+  t.sheet('SALESPEOPLE').values[2][2] = 'CY';
+  t.book.reads = [];
   assert.equal(refresh(t), '');
   assert.deepEqual(board(t, 3), [['Ann', 7, 4], ['Cy', 1, 0], EMPTY]);
+  assert.equal(monthly[4][19], 8);
+  assert.equal(monthly[5][19], 1);
+  assert.deepEqual(monthly.slice(8, 11).map(row => row.slice(18, 22)), [
+    ['Ann', 7, 0, 7], ['CY', 1, 0, 1], ['', '', '', ''],
+  ]);
+  assert.equal(t.book.reads.filter(read => read === 'MONTHLY.getValues:1').length, 1);
+});
+
+test('a failed analytics write reports the partial refresh and a retry repairs the report', () => {
+  const t = start();
+  const write = t.c.writeAnalyticsToMonthly;
+  t.c.writeAnalyticsToMonthly = () => { throw new Error('write failed'); };
+  assert.match(refresh(t), /Leaderboard updated, but MONTHLY analytics failed: write failed/);
+  assert.match(t.lastAlert(), /write failed/);
+  t.c.writeAnalyticsToMonthly = write;
+  assert.equal(refresh(t), '');
+  assert.equal(t.sheet('MONTHLY').values[4][19], 8);
 });
 
 test('a failed read leaves the leaderboard unchanged', () => {

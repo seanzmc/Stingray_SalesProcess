@@ -183,7 +183,7 @@ function writeAnalyticsToMonthly(analyticsData, monthlySheet) {
 
 /**
  * Internal helper that performs analytics refresh without user prompts.
- * Used by recalcMtdFromMonthly().
+ * Used by manual MONTHLY recalculation and roster refresh.
  *
  * @param {Object} sheets - Sheet references from getSheets()
  * @param {Object} [snapshot] - A:N snapshot the caller already read
