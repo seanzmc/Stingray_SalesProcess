@@ -1,89 +1,36 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+Sales Log Pro is a V8 Google Apps Script project bound to a dealership sales workbook. Edit runtime code and the Apps Script manifest in `saleslog_files/`. The repository’s [AGENTS.md](AGENTS.md) defines the coding rules.
 
-## What this is
+## Local development and verification
 
-Google Apps Script (GAS) project bound to a Google Sheet ("Sales Log Pro"). All source lives in
-[saleslog_files/](saleslog_files/), managed locally with `clasp` and pushed to the Apps Script project
-(`scriptId` in [.clasp.json](.clasp.json)). There is no build step, no package manager, and no test runner —
-this is plain V8-runtime GAS code edited locally and synced with clasp.
+- Run `node --test saleslog_files/tests/*.test.cjs` from the repository root. To check one workflow, pass its test file to `node --test`. The suite uses Node’s built-in test runner and in-memory Sheets fixtures. It needs no dependency installation or build step.
+- Run `clasp status` to see which files would sync. The manifest and runtime JavaScript are tracked by clasp. The Node tests and fixtures stay local.
+- The root `.clasp.json` points to the live bound project. Use `clasp open-script` to open its editor. Inspect remote changes before pulling over local work. Use `clasp push` there only for an authorized production update.
+- For changes to workbook behavior, test the affected menu commands with synthetic sales in a disposable bound workbook. Use that workbook’s own script target. Check report cells, formatting, and saved checkpoints after an interrupted operation. The [remediation plan](docs/REMEDIATION_PLAN.md) records the checks already run.
 
-Do not modify files outside `saleslog_files/` — that's the clasp `rootDir` and the only directory that gets
-pushed to the live script.
+## Workbook commands
 
-## Commands
+`onOpen()` in `core_saleslogPro.js` builds **SalesLog Tools → Sales Tools**.
 
-- `clasp push` — push local `saleslog_files/*.js` to the bound Apps Script project.
-- `clasp pull` — pull the latest from Apps Script (do this before editing if the sheet's script may have
-  been edited in the browser editor).
-- `clasp open` — open the project in the Apps Script web editor.
-- No lint/test/build commands exist. Verify changes by pushing and exercising the relevant menu item /
-  trigger from the Sheet's UI (`SalesLog Tools` menu, created by `onOpen()`).
+| Menu command | Handler | Workbook effect |
+| --- | --- | --- |
+| Log Yesterday’s Sales | `processDaily` | Logs active TODAY rows to MONTHLY, updates sales reports, and clears verified source rows. The daily time-driven trigger uses the same handler. |
+| Recalculate Sales Numbers | `recalcMtdFromMonthly` | Rebuilds leaderboard MTD and monthly analytics from one MONTHLY sales snapshot. |
+| Start New Month (Rollover) | `rolloverMonth` | Creates and verifies an archive tab in the bound workbook before clearing MONTHLY and resetting TODAY totals. |
+| Refresh Salespeople List | `manualRefreshLeaderboard` | Reloads the roster and aliases, rebuilds MTD from MONTHLY, and refreshes three-month averages from archived leaderboards. |
 
-## File layout (saleslog_files/)
+## Runtime files
 
-- `core_saleslogPro.js` — the bulk of the app: sheet validation (`getSheets()`), daily sales processing
-  pipeline (`processDaily()`), MONTHLY sheet sync, leaderboard/MTD calculations, month rollover
-  (`rolloverMonth()`), conditional-formatting rules, trade export to an external "Recon" spreadsheet
-  (`exportTradesToReconLog()`), and the `onOpen()` menu setup. This file is large (~3300 lines) — use
-  `grep -n "^function "` to locate a function before reading the whole thing.
-- `sales_analytics.js` — monthly analytics aggregation/formatting written into a dedicated block of columns
-  on the MONTHLY sheet (`calculateMonthlyAnalytics()`, `writeAnalyticsToMonthly()`).
-- `utilities_locks.js` — `acquireScriptLockWithRetry()` and retry/backoff config used to serialize writes
-  from concurrent script executions.
-- `error_logger.js` — `logError` / `logWarning` / `logInfo` structured logging helpers; use these instead of
-  bare `console.log`/`Logger.log` in new code so errors carry context (`context`, `additionalData`).
+- `core_saleslogPro.js` owns menu setup, daily orchestration, sheet validation, credit allocation, leaderboard updates, and conditional formatting. `getSheets()` checks for TODAY, MONTHLY, and SALESPEOPLE. The TODAY stock rules also reference DEPOSITS.
+- `monthly_reads.js` reads and validates A:N sales snapshots. `sales_analytics.js` calculates the report and writes it to MONTHLY!S:X.
+- `daily_recovery.js` reconciles saved progress against visible sales. `daily_rollback.js` handles an interrupted write before TODAY was cleared. `daily_formatting.js`, `daily_duplicates.js`, and `daily_diagnostics.js` handle formatting, duplicate flags, and run diagnostics respectively.
+- `month_rollover.js` owns archive creation, verification, reset, and retry. `utilities_locks.js` acquires the script lock with bounded retries. `error_logger.js` provides `logError` and `logWarning`.
 
-## Architecture notes
+## Working with shared state
 
-- **Sheet validation pattern**: functions that touch sheets should call `getSheets()` first (validates
-  TODAY/MONTHLY/SALESPEOPLE exist) rather than calling `getSheetByName()` directly — see the block comment
-  above it in core_saleslogPro.js for the rationale (fail fast with a clear error instead of a null-ref).
-- **Checkpoint/recovery system**: long-running operations (`processDaily()`) persist progress via
-  `createOperationCheckpoint()` / `updateCheckpoint()` / `getOperationCheckpoint()` (backed by
-  `PropertiesService`, key `DAILY_OPERATION_CHECKPOINT`) so a 5-minute execution timeout can be recovered
-  from on the next run instead of leaving data half-processed. `createTimeoutManager()` implements the
-  5-minute threshold check used inside these long loops.
-- **Caching**: module-scope `CACHE` (`CacheService.getScriptCache()`) caches salesperson name/alias maps and
-  color/visual config (`CACHE_KEY_NAME_MAP`, `CACHE_KEY_COLORS`); analytics results are cached separately in
-  `sales_analytics.js` (`CACHE_KEY_ANALYTICS`, 5 min TTL). Any function that mutates the underlying data must
-  call the matching `invalidate*Cache()` function.
-- **Locking**: any function that mutates shared sheet state should wrap its critical section with
-  `withScriptLock()` (core_saleslogPro.js) or `acquireScriptLockWithRetry()` (utilities_locks.js) — don't
-  write to TODAY/MONTHLY/leaderboard ranges without a lock.
-- **Ranges are centralized**: the `RANGES` object in core_saleslogPro.js is the single source of truth for
-  fixed sheet ranges (TODAY input/clear ranges) and computes salesperson-count-dependent ranges
-  (leaderboard/MTD/avg) dynamically via `getDynamicLeaderboardRanges()`. Add new fixed ranges here rather
-  than inlining A1 strings elsewhere.
-- **Recon export**: `exportTradesToReconLog()` and friends write into a *separate* external spreadsheet
-  (`RECON_SPREADSHEET_ID`), not the bound one — it does idempotent appends keyed by a computed `SourceKey`
-  (see `detectSourceKeyCol_`, `normalizeSourceKey_`) so re-running an export doesn't duplicate rows. Dry-run
-  entry point (`menuExportTradesToReconLogDryRun`) exists for verifying export behavior without writing.
-- **Menu is the primary entry surface**: `onOpen()` builds the `SalesLog Tools` menu (Sales Tools submenu:
-  processDaily / recalcMtdFromMonthly / rolloverMonth / manualRefreshLeaderboard; Service Tools submenu:
-  Recon auth/export/dry-run). When adding a new user-triggered operation, wire it in here.
-- `audit_md_docs/` contains historical planning/audit notes from earlier iterations of this project
-  (including a round-robin lead-assignment system that has since been removed from the codebase — see
-  `round_robin_tutorial.md` and `TRIGGERS.md` for context that no longer matches current files). Treat these
-  as historical reference, not a description of current behavior; verify against actual code before relying
-  on them.
-
-## GAS coding rules (from AGENTS.md / .agent/rules/gas.md / .roo/rules)
-
-These constraints are enforced by existing repo conventions — follow them for any new/modified code:
-
-- V8 syntax only. `const` by default, `let` only when reassigning, **never `var`**.
-- Never call `getValue()`/`setValue()`/`appendRow()` etc. in a loop. Read once with `getValues()`, transform
-  in memory, write once with `setValues()`.
-- No hardcoded secrets/IDs beyond what's already in the codebase as named constants; use
-  `PropertiesService.getScriptProperties()` for anything sensitive or environment-specific.
-- Prefer header-based column lookup (`getHeaderMap_()` / `normalizeHeader_()` pattern already in
-  core_saleslogPro.js) over hardcoded column indices/A1 notation when processing dynamic data.
-- Never leave a `catch` block empty — log via `logError`/`logWarning`/`logInfo` from `error_logger.js`.
-- Wrap entrypoints invoked by triggers/menus in `try/catch`, log failures with context, and prefer
-  `onOpen` be limited to menu creation, `onEdit`/`onChange` handlers be lightweight, and heavy work run
-  through installable time-driven triggers (see `audit_md_docs/TRIGGERS.md` for the trigger list, keeping in
-  mind it may reference functions no longer present).
-- Keep OAuth scopes in `saleslog_files/appsscript.json` minimal — currently just `spreadsheets` and
-  `script.container.ui`.
+- Use `withScriptLock()` around shared writes. Read sheet data in batches, compute in memory, and write the results in batches. Keep TODAY input within `A2:N101` and size leaderboard ranges from the roster.
+- Daily processing saves progress in the script property `DAILY_OPERATION_CHECKPOINT`. Rollover uses `MONTH_ROLLOVER_CHECKPOINT`. Preserve legacy checkpoint readers and verify retries against the sheet before clearing sales.
+- The five-minute script cache holds salesperson alias and display maps under `v1:SALESPEOPLE:maps`. Roster refresh invalidates it. Analytics uses a caller-supplied snapshot or reads current MONTHLY rows. Recovery takes fresh reads when it needs to verify a write or clear.
+- Log errors and warnings with the operation name. Keep employee names, aliases, customer data, and credentials out of diagnostic messages. Daily runs record their stage and elapsed time.
+- Keep authorization limited to the workbook and UI operations the script needs. The [manifest](saleslog_files/appsscript.json) lists the requested scopes. Historical audits in `audit_md_docs/` describe earlier versions.
