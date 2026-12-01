@@ -17,8 +17,11 @@ const sheet = {getSheetId: () => 42, getLastRow: () => data.length, getMaxColumn
     getValues() {reads++; assert.equal(w,14); return data.slice(r-1,r-1+n).map(x=>x.slice());},
     getMergedRanges: () => [2,5].map(r => ({getRow:()=>r,getColumn:()=>1,getWidth:()=>14}))
   };}};
+const unexpectedCacheCall = () => assert.fail('Analytics must use the current sales rows');
 const c = vm.createContext({Logger:{log(){}}, console,
-  SpreadsheetApp:{getActive:()=>({})}, CacheService:{getScriptCache:()=>({get:()=>null,put(){}})}});
+  SpreadsheetApp:{getActive:()=>({})}, CacheService:{getScriptCache:()=>({
+    get: unexpectedCacheCall, put: unexpectedCacheCall, remove: unexpectedCacheCall
+  })}});
 for (const f of ['core_saleslogPro.js','sales_analytics.js','monthly_reads.js']) {
   vm.runInContext(fs.readFileSync(path.join(__dirname,'..',f),'utf8'),c);
 }
@@ -39,17 +42,17 @@ assert.equal(JSON.stringify(c.calculateMonthlyAnalytics(snapshot)),standalone);
 assert.equal(reads,1,'Leaderboard and analytics share exactly one values read');
 assert.throws(()=>c._validateMonthlySalesSnapshot(sheet,{sheetId:99,values:[]}),/mismatched/);
 assert.throws(()=>c._validateMonthlySalesSnapshot(sheet,{sheetId:42,values:[[1]]}),/Invalid/);
-// A supplied snapshot must bypass an older analytics cache.
-vm.runInContext('CACHE.get = () => JSON.stringify({stale:true})',c);
-assert.equal(JSON.stringify(c.calculateMonthlyAnalytics(snapshot)),standalone);
+// Standalone callers see edits immediately; a supplied snapshot stays consistent.
+data[2][2] = 'PENDING';
+assert.notEqual(JSON.stringify(c.calculateMonthlyAnalytics()), standalone);
+assert.equal(JSON.stringify(c.calculateMonthlyAnalytics(snapshot)), standalone);
 const emptySheet = {...sheet,getLastRow:()=>0};
 assert.equal(c._readMonthlySalesSnapshot(emptySheet).values.length,0);
 assert.equal(c.collectMonthlyRowsWithDates_(emptySheet).length,0);
 // Analytics output ends at column X.
-vm.runInContext('CACHE.get = () => null', c);
 c.getSheets = () => ({monthly: {...sheet, getMaxColumns: () => 24}});
 assert.equal(JSON.stringify(c.calculateMonthlyAnalytics(snapshot)), standalone);
 c.getSheets = () => ({monthly: {...sheet, getMaxColumns: () => 23}});
 assert.throws(() => c.calculateMonthlyAnalytics(snapshot), /24 columns/);
 c.getSheets = () => ({monthly: sheet});
-console.log('PASS: shared single A:N read, standalone parity, split/unknown/undelivered sales, side-report tail, cache bypass, empty sheet and sheet identity.');
+console.log('PASS: shared single A:N read, standalone parity, fresh analytics without cache calls, empty sheet and sheet identity.');

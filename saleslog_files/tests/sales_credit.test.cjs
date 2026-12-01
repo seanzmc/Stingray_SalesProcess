@@ -38,6 +38,31 @@ function context() {
 }
 const SIDES = [{fiIdx: 2, saleIdx: 6}, {fiIdx: 9, saleIdx: 13}];
 
+test('roster cache ignores old keys, refreshes on demand and logs alias conflicts by row', () => {
+  const t = context();
+  const cache = vm.runInContext('CACHE', t.c);
+  const entries = new Map([['salespersonMaps', JSON.stringify({aliasMap: {}, displayCodeMap: {}})]]);
+  const key = 'v1:SALESPEOPLE:maps';
+  cache.get = k => entries.get(k);
+  cache.put = (k,v,ttl) => { assert.equal(k,key); assert.equal(ttl,300); entries.set(k,v); };
+  cache.remove = k => { assert.equal(k,key); entries.delete(k); };
+  const logs = [];
+  t.c.Logger.log = line => logs.push(line);
+  const roster = t.sheet('SALESPEOPLE').values;
+  roster[1].splice(0,3,'First Person','sensitive-alias','FP');
+  roster[2].splice(0,3,'Second Person','sensitive-alias','SP');
+  assert.equal(t.c.getSalespersonMaps().aliasMap['SENSITIVE-ALIAS'],'Second Person');
+  assert.equal(logs.length,1);
+  assert.match(logs[0], /duplicate alias/i);
+  assert.match(logs[0], /row: 3/);
+  assert.doesNotMatch(logs[0], /First Person|Second Person|sensitive-alias/i);
+  roster[2][1] = 'replacement';
+  assert.equal(t.c.getSalespersonMaps().aliasMap['SENSITIVE-ALIAS'],'Second Person');
+  assert.equal(logs.length,1);
+  t.c.invalidateSalespersonMapCache();
+  assert.equal(t.c.getSalespersonMaps().aliasMap['SENSITIVE-ALIAS'],'First Person');
+});
+
 test('each delivered side is one unit, split as the rule says', () => {
   const t = context();
   const {aliasMap} = t.c.getSalespersonMaps();

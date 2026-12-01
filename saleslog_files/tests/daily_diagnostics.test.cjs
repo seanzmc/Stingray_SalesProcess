@@ -68,7 +68,7 @@ for (const hasSales of [false, true]) {
   const t = setup();
   const row = Array(14).fill('');
   if (hasSales) row[1] = 'sale';
-  const range = {getValues: () => [row], getFontColors: () => [row],
+  const range = {getValues: () => [row], getFontColorObjects: () => [row.map(() => null)],
     getBackgrounds: () => [row], getRow: () => 2,
     setBackground() {return this;}, setFontColor() {return this;}};
   t.c.getSheets = () => ({today: {getRange: () => range, getLastRow: () => 101}});
@@ -109,7 +109,6 @@ for (const analyticsAvailable of [true, false]) {
   })};
   // Any attempt to reprocess TODAY or append to MONTHLY would fail on these sheet mocks.
   t.c.getSheets = () => ({monthly: {getSheetId: () => 42}});
-  t.c.invalidateAnalyticsCache = () => {};
   t.c.calculateMonthlyAnalytics = () => analyticsAvailable ? {count: 1} : null;
   let reportsWritten = 0;
   t.c.writeAnalyticsToMonthly = () => { reportsWritten++; };
@@ -213,7 +212,7 @@ console.log('PASS: automatic recovery of replaced/moved/removed sales, saved dat
   const t = setup();
   const steps = [];
   const checkpoint = {version: 2, phase: 'TODAY_CLEAR_PENDING', monthlySheetId: 42};
-  const range = {getValues: () => [], getFontColors: () => [], getBackgrounds: () => [], getRow: () => 2};
+  const range = {getValues: () => [], getFontColorObjects: () => [], getBackgrounds: () => [], getRow: () => 2};
   t.c.getSheets = () => ({today: {getRange: () => range, getLastRow: () => 101}, monthly: {getSheetId: () => 42}});
   t.c.getOperationCheckpoint = () => ({...checkpoint});
   t.c.findMonthlyCheckpointBlock_ = () => null;

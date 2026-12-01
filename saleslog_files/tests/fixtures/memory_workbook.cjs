@@ -4,6 +4,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const {ColorType, rgb} = require('./colors.cjs');
 
 const WIDTH = 26, ROWS = 120;
 const ROLLOVER = 'MONTH_ROLLOVER_CHECKPOINT', DAILY = 'DAILY_OPERATION_CHECKPOINT';
@@ -101,7 +102,7 @@ function sheetApi(book, id) {
         getValue() { book.read(); return data().values[row - 1][col - 1]; },
         getValues() { book.read(); if (book.reads) book.reads.push(`${data().name}.getValues:${col}`); return clone(take(data().values)); },
         getNotes() { book.read(); return clone(take(data().notes)); },
-        getFontColors: () => take(data().values).map(r => r.map(() => '#000000')),
+        getFontColorObjects: () => take(data().values).map(r => r.map(() => rgb('#000000'))),
         getBackgrounds: () => take(data().values).map(r => r.map(() => '#ffffff')),
         getNumberFormats: () => take(data().values).map(r => r.map(() => 'General')),
         setValues(values) {
@@ -196,6 +197,7 @@ function setup({now = '2026-11-02T10:00:00'} = {}) {
     })},
     SpreadsheetApp: {
       getActive: () => SS,
+      ColorType,
       flush() { book.read(); },
       BorderStyle: {},
       getUi: () => ({
@@ -224,7 +226,6 @@ function setup({now = '2026-11-02T10:00:00'} = {}) {
     },
     shouldSkipSundays: () => false,
     reapplyCF() {},
-    invalidateAnalyticsCache() {},
     calculateMonthlyAnalytics: () => ({}),
     writeAnalyticsToMonthly(_, sheet) { sheet.getRange('T7').setValue('refreshed'); },
     _formatDailyMonthlyRows: () => [],

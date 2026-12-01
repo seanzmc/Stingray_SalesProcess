@@ -54,7 +54,7 @@
 
 // Module-scope constants & caches
 const CACHE = CacheService.getScriptCache();
-const CACHE_KEY_NAME_MAP = 'salespersonMaps'; // Updated cache key name
+const CACHE_KEY_NAME_MAP = 'v1:SALESPEOPLE:maps';
 const sellingDaysCache = {};
 // Cached global reference for SpreadsheetApp's active spreadsheet
 const SS = SpreadsheetApp.getActive();
@@ -107,6 +107,28 @@ function getColor(colorKey) {
  */
 function getPaceThresholds() {
   return DEFAULT_COLORS.paceThresholds;
+}
+
+/** Resolve theme colors against this workbook once per theme slot and operation. */
+function _createColorResolver() {
+  const resolved = new Map();
+  let theme;
+  return color => {
+    if (!color || color.getColorType() !== SpreadsheetApp.ColorType.THEME) return color;
+    const slot = color.asThemeColor().getThemeColorType();
+    const key = String(slot);
+    if (!resolved.has(key)) {
+      if (!theme) theme = SS.getSpreadsheetTheme();
+      resolved.set(key, theme.getConcreteColor(slot));
+    }
+    return resolved.get(key);
+  };
+}
+
+/** Daily and archive copies keep the displayed font colors at the time of the sale. */
+function _fixedFontColors(colorRows) {
+  const resolveColor = _createColorResolver();
+  return colorRows.map(row => row.map(resolveColor));
 }
 
 /**
@@ -301,7 +323,7 @@ function getSalespersonMaps() {
   const aliasMap = {};
   const displayCodeMap = {};
 
-  values.forEach((row) => {
+  values.forEach((row, index) => {
     const fullName = String(row[0] || '').trim();
     const aliasesStr = String(row[1] || '').trim();
     const displayCode = String(row[2] || '').trim();
@@ -320,9 +342,9 @@ function getSalespersonMaps() {
               aliasMap[standardizedAlias] &&
               aliasMap[standardizedAlias] !== fullName
             ) {
-              Logger.log(
-                `Warning: Duplicate alias '${standardizedAlias}' mapped to '${aliasMap[standardizedAlias]}' and now also to '${fullName}'. Using mapping to '${fullName}'.`
-              );
+              logWarning('getSalespersonMaps', 'Duplicate alias. This SALESPEOPLE row takes precedence.', {
+                row: index + 2,
+              });
             }
             aliasMap[standardizedAlias] = fullName;
           }
@@ -2013,7 +2035,7 @@ function _readDailyLogSource(sheets, checkpoint) {
     return {dailyValues, firstRow, rows: block.rows, fontColors: [], backgrounds: []};
   }
 
-  const fontColors = range.getFontColors();
+  const fontColors = range.getFontColorObjects();
   const backgrounds = range.getBackgrounds();
   if (checkpoint) {
     const saved = selectCheckpointSourceRows_(
@@ -2307,7 +2329,6 @@ function recoverAnalyticsForCheckpoint_(checkpoint) {
     Logger.log(`Starting analytics recovery for ${checkpoint.dateProcessed}`);
 
     const sheets = getSheets();
-    invalidateAnalyticsCache();
     const analyticsData = calculateMonthlyAnalytics();
 
     if (analyticsData) {
@@ -2670,7 +2691,6 @@ function processDaily(options = {}) {
         // Try analytics
         try {
           Logger.log('Calculating monthly analytics...');
-          invalidateAnalyticsCache();
           const analyticsData = calculateMonthlyAnalytics(monthlySnapshot);
           if (analyticsData) {
             writeAnalyticsToMonthly(analyticsData, sheets.monthly);
@@ -2804,6 +2824,7 @@ function reapplyCF({ throwOnError = false, context = null } = {}) {
 
     const existingRules = todaySheet.getConditionalFormatRules();
     const rulesToKeep = [];
+    const resolveColor = _createColorResolver();
 
     const now = new Date();
     const { daysElapsed, totalDays } = memoizedGetSellingDays(
@@ -2866,9 +2887,6 @@ function reapplyCF({ throwOnError = false, context = null } = {}) {
         ? String(bc.getCriteriaValues()[0] || '')
         : '';
       const currentFormulaNormalized = normalizeFormula(currentFormulaFull);
-      const ruleBg = isCustomFormula && bc.getBackground()
-        ? bc.getBackground().toUpperCase()
-        : null;
 
       if (isCustomFormula) {
         const isManagedStockRule = managedStockRuleSignatures.some(
@@ -2890,6 +2908,10 @@ function reapplyCF({ throwOnError = false, context = null } = {}) {
         ranges.length === 1 && /^P2:R\d+$/.test(ranges[0].getA1Notation());
 
       if (hasManagedLeaderboardRange && isCustomFormula) {
+        const background = resolveColor(bc.getBackgroundObject());
+        const ruleBg = background && background.getColorType() === SpreadsheetApp.ColorType.RGB
+          ? background.asRgbColor().asHexString().toUpperCase()
+          : null;
         // Check for "Blue" zero-sales rule
         if (
           currentFormulaNormalized ===

@@ -8,7 +8,7 @@ function _formatDailyMonthlyRows(sheet, rows, startRow, aliasMap, fontColors, so
   sheet.getRange(startRow, 1, rows.length, 1).setNumberFormat('0');
   const endRow = startRow + rows.length - 1;
   sheet.getRangeList([`F${startRow}:F${endRow}`, `M${startRow}:M${endRow}`]).setFontSize(7);
-  if (fontColors.length) range.setFontColors(fontColors);
+  if (fontColors.length) range.setFontColorObjects(_fixedFontColors(fontColors));
   // E/L source colors are merged in memory before applying delivery/error highlights.
   return applyMonthlyRowFormatting(sheet, rows, startRow, aliasMap, sourceBackgrounds);
 }

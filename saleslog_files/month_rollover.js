@@ -143,7 +143,6 @@ function _archiveRolloverMonth(sheets, checkpoint) {
 
   try {
     // Refresh the report on the copy, so a cancelled rollover leaves MONTHLY as it was.
-    invalidateAnalyticsCache();
     const analytics = calculateMonthlyAnalytics();
     if (analytics) writeAnalyticsToMonthly(analytics, archive);
   } catch (error) {
@@ -161,7 +160,7 @@ function _archiveRolloverMonth(sheets, checkpoint) {
     .setFontWeights(leaderboard.getFontWeights())
     .setFontSizes(leaderboard.getFontSizes())
     .setFontFamilies(leaderboard.getFontFamilies())
-    .setFontColors(leaderboard.getFontColors());
+    .setFontColorObjects(_fixedFontColors(leaderboard.getFontColorObjects()));
   archive.setTabColor(null);
   archive.autoResizeColumns(16, 3);
   SpreadsheetApp.flush();

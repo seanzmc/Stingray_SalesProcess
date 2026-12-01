@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
+const {ColorType, rgb, themeColor} = require('./fixtures/colors.cjs');
 
 const FILL = '#b4ff0c', TEXT = '#ff0000';
 const column = letter => letter.charCodeAt(0) - 64;
@@ -13,9 +14,9 @@ function range(a1) {
     getRow: () => +r1, getLastRow: () => +r2};
 }
 function rule(formula, ranges, bg = FILL, font = TEXT) {
-  return {formula, ranges, getRanges: () => ranges.map(range),
+  return {formula, ranges, font, getRanges: () => ranges.map(range),
     getBooleanCondition: () => ({getCriteriaType: () => 'custom', getCriteriaValues: () => [formula],
-      getBackground: () => bg, getFontColor: () => font})};
+      getBackgroundObject: () => typeof bg === 'string' ? rgb(bg) : bg})};
 }
 function builder() {
   const d = {};
@@ -36,7 +37,9 @@ function apply(existing) {
     getRange: a1 => range(a1),
   };
   const c = vm.createContext({Logger: {log() {}}, console,
-    SpreadsheetApp: {getActive: () => ({toast() {}}), BooleanCriteria: {CUSTOM_FORMULA: 'custom'},
+    SpreadsheetApp: {getActive: () => ({toast() {}, getSpreadsheetTheme: () => ({
+      getConcreteColor: slot => rgb(slot === 'ACCENT1' ? '#70ad47' : '#156082'),
+    })}), ColorType, BooleanCriteria: {CUSTOM_FORMULA: 'custom'},
       newConditionalFormatRule: builder},
     CacheService: {getScriptCache: () => ({})}});
   vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'core_saleslogPro.js'), 'utf8'), c);
@@ -53,6 +56,7 @@ test('stock warnings cover the 100 rows logged per run, and repeat runs replace 
   const once = apply([]);
   const twice = apply(once);
   assert.deepEqual(plain(twice.map(r => [r.formula, r.ranges])), plain(once.map(r => [r.formula, r.ranges])));
+  for (const r of stockRules(twice)) assert.equal(r.font, TEXT);
   assert.deepEqual(plain(stockRules(once).map(r => [r.formula, r.ranges.join()])), [
     ['=AND($E2<>"",COUNTIF($E$2:$E$101,$E2)>1)', 'B2:G101'],
     ['=AND($L2<>"",COUNTIF($L$2:$L$101,$L2)>1)', 'I2:N101'],
@@ -81,4 +85,13 @@ test('user rules survive, even with the stock-warning colors', () => {
   ];
   const result = apply(mine);
   for (const kept of mine) assert(result.includes(kept), kept.formula);
+});
+
+test('pace rule ownership uses the resolved theme color and keeps unrelated fills', () => {
+  const make = color => rule('=($Q2/5*20)>=10', ['P2:R4'], color);
+  const owned = [make(themeColor('ACCENT1')), make('#70ad47')];
+  const custom = [make(themeColor('ACCENT2')), make('#445566'), make(null)];
+  const result = apply([...owned, ...custom]);
+  for (const r of owned) assert(!result.includes(r));
+  for (const r of custom) assert(result.includes(r));
 });

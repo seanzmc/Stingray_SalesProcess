@@ -15,8 +15,6 @@
 
 const ANALYTICS_START_COL = 19; // Column S (1-indexed)
 const ANALYTICS_COL_COUNT = 6; // Columns S through X
-const CACHE_KEY_ANALYTICS = 'monthlyAnalytics';
-const CACHE_TTL_ANALYTICS = 300; // 5 minutes (consistent with existing patterns)
 
 // ============================================================================
 // PUBLIC API FUNCTIONS
@@ -41,27 +39,6 @@ const CACHE_TTL_ANALYTICS = 300; // 5 minutes (consistent with existing patterns
  */
 function calculateMonthlyAnalytics(snapshot = null) {
   try {
-    // Check cache first
-    const cached = snapshot ? null : CACHE.get(CACHE_KEY_ANALYTICS);
-    if (cached) {
-      try {
-        const cachedAnalytics = JSON.parse(cached);
-        const cacheValidationErrors = validateAnalyticsData(cachedAnalytics);
-        if (cacheValidationErrors.length === 0) {
-          return cachedAnalytics;
-        }
-        logWarning('calculateMonthlyAnalytics', 'Invalid analytics cache', {
-          errors: cacheValidationErrors,
-        });
-        CACHE.remove(CACHE_KEY_ANALYTICS);
-      } catch (e) {
-        logWarning('calculateMonthlyAnalytics', 'Analytics cache parse error', {
-          error: e.toString(),
-        });
-        CACHE.remove(CACHE_KEY_ANALYTICS);
-      }
-    }
-
     // Standard sheet validation pattern - ensures all required sheets exist
     const sheets = getSheets();
     const monthlySheet = sheets.monthly;
@@ -110,13 +87,6 @@ function calculateMonthlyAnalytics(snapshot = null) {
       });
       return null;
     }
-
-    // Cache the result
-    CACHE.put(
-      CACHE_KEY_ANALYTICS,
-      JSON.stringify(analyticsData),
-      CACHE_TTL_ANALYTICS
-    );
 
     return analyticsData;
   } catch (e) {
@@ -212,34 +182,6 @@ function writeAnalyticsToMonthly(analyticsData, monthlySheet) {
 }
 
 /**
- * Reads existing analytics data from MONTHLY sheet columns S-Z.
- * Returns parsed analytics object without performing new calculations.
- * Useful for displaying current state or exporting data.
- *
- * @returns {Object|null} Analytics object or null if no analytics exist
- */
-
-
-/**
- * Invalidates analytics cache
- * Should be called after processDaily, recalcMtdFromMonthly, or manual data edits
- * @returns {void}
- */
-function invalidateAnalyticsCache() {
-  try {
-    CACHE.remove(CACHE_KEY_ANALYTICS);
-  } catch (error) {
-    logError('invalidateAnalyticsCache', error, {
-      severity: 'MEDIUM',
-      operation: 'cache_invalidation',
-      cacheKey: CACHE_KEY_ANALYTICS,
-      impact:
-        'Stale analytics data may be served until cache expires naturally (5 minutes)',
-    });
-    // Continue execution - cache invalidation failure is non-fatal
-  }
-}
-/**
  * Internal helper that performs analytics refresh without user prompts.
  * Used by recalcMtdFromMonthly().
  *
@@ -254,9 +196,6 @@ function invalidateAnalyticsCache() {
  */
 function refreshAnalyticsInternal(sheets, snapshot = null) {
   try {
-    // Invalidate cache
-    invalidateAnalyticsCache();
-
     // Calculate analytics
     const analytics = calculateMonthlyAnalytics(snapshot);
 

@@ -69,7 +69,7 @@ function range(sheet, row, col, rows, cols) {
     getValue: () => sheet.values[row - 1][col - 1],
     getValues: () => read(sheet.values),
     getNotes: () => read(sheet.notes),
-    getFontColors: () => read(sheet.values).map(r => r.map(() => '#000000')),
+    getFontColorObjects: () => read(sheet.values).map(r => r.map(() => null)),
     getBackgrounds: () => read(sheet.values).map(r => r.map(() => '#ffffff')),
     getNumberFormats: () => read(sheet.values).map(r => r.map(() => 'General')),
     setValues(values) {
@@ -133,7 +133,6 @@ function setup() {
     getDynamicLeaderboardRanges: () => ({leaderboard: 'A55:C55', mtd: 'B55', avg: 'C55'}),
     updateLeaderboardFromCounts_: () => [],
     reapplyCF() {},
-    invalidateAnalyticsCache() {},
     calculateMonthlyAnalytics: () => ({}),
     writeAnalyticsToMonthly() {},
     _formatDailyMonthlyRows: () => [],

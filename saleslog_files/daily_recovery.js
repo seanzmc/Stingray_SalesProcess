@@ -9,7 +9,6 @@ function _rebuildDailyReports(sheets, snapshot) {
   const leaderboardValues = updateLeaderboardFromCounts_(
     sheets.today.getRange(leaderboardRanges.leaderboard), counts);
   reapplyCF({throwOnError:true, context:{sheets, leaderboardRanges, leaderboardValues}});
-  invalidateAnalyticsCache();
   const analytics = calculateMonthlyAnalytics(snapshot);
   if (!analytics) throw new Error('Sales reports could not finish rebuilding. Daily processing will retry recovery on its next run.');
   writeAnalyticsToMonthly(analytics, sheets.monthly);
