@@ -48,6 +48,8 @@ for(const source of [true,false]){
 }
 for(const positive of [true,false]){
  const a=setup(),b=setup();
+ // The historical implementation delegates its final write to this wrapper.
+ a.c.setCFRulesSheet = (sheet, rules) => sheet.setConditionalFormatRules(rules);
  if(!positive){const original=a.sheet.getRange;a.sheet.getRange=(...args)=>{const r=original(...args);r.getValues=()=>[[0],[0]];return r;};}
  a.c.baselineReapplyCF({throwOnError:true});
  b.c.reapplyCF({throwOnError:true,context:{sheets:{today:b.sheet},leaderboardRanges:{leaderboard:'P2:R3',mtd:'Q2:Q3'},leaderboardValues:[['A',positive?1:0],['B',0]]}});

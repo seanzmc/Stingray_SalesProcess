@@ -82,20 +82,6 @@ function logError(context, error, additionalData) {
 }
 
 /**
- * Logs an error and returns only the user-friendly message
- * Convenience wrapper for when you only need the message
- *
- * @param {string} context - Context information
- * @param {Error|string} error - Error object or message
- * @param {Object} additionalData - Optional additional data
- * @returns {string} User-friendly error message
- */
-function logErrorSimple(context, error, additionalData) {
-  const result = logError(context, error, additionalData);
-  return result.message;
-}
-
-/**
  * Logs a warning (non-critical issue) with consistent formatting
  *
  * @param {string} context - Context information
@@ -125,35 +111,4 @@ function logWarning(context, message, additionalData) {
   Logger.log(logEntry);
 
   return message;
-}
-
-/**
- * Logs informational message with consistent formatting
- * Use for non-error tracking (e.g., successful operations, milestones)
- *
- * @param {string} context - Context information
- * @param {string} message - Info message
- * @param {Object} additionalData - Optional additional data
- * @returns {void}
- */
-function logInfo(context, message, additionalData) {
-  const timestamp = new Date().toISOString();
-  const contextStr = context ? `[${context}]` : '[Unknown Context]';
-
-  let additionalDataStr = '';
-  if (additionalData && typeof additionalData === 'object') {
-    try {
-      const dataEntries = Object.entries(additionalData)
-        .map(([key, value]) => `${key}: ${JSON.stringify(value)}`)
-        .join(', ');
-      if (dataEntries) {
-        additionalDataStr = ` | Data: {${dataEntries}}`;
-      }
-    } catch (e) {
-      additionalDataStr = ' | Data: [Could not serialize]';
-    }
-  }
-
-  const logEntry = `${timestamp} ${contextStr} INFO: ${message}${additionalDataStr}`;
-  Logger.log(logEntry);
 }

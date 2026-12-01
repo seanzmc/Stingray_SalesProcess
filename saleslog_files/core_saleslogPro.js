@@ -55,7 +55,6 @@
 // Module-scope constants & caches
 const CACHE = CacheService.getScriptCache();
 const CACHE_KEY_NAME_MAP = 'salespersonMaps'; // Updated cache key name
-const CACHE_KEY_COLORS = 'visualConfig'; // Cache key for color configuration
 const sellingDaysCache = {};
 // Cached global reference for SpreadsheetApp's active spreadsheet
 const SS = SpreadsheetApp.getActive();
@@ -88,11 +87,9 @@ const DEFAULT_COLORS = {
   paceThresholds: {
     green: 10,
     yellow: 8,
-    red: 0,
   },
 };
 
-// Module-scope color configuration cache
 /**
  * Gets a specific color value with fallback to defaults
  *
@@ -106,7 +103,7 @@ function getColor(colorKey) {
 /**
  * Gets pace threshold values with fallback to defaults
  *
- * @returns {Object} Pace thresholds {green, yellow, red}
+ * @returns {Object} Pace thresholds {green, yellow}
  */
 function getPaceThresholds() {
   return DEFAULT_COLORS.paceThresholds;
@@ -370,9 +367,7 @@ function getDynamicLeaderboardRanges(
     leaderboard: `P2:R${endRow}`,
     mtd: `Q2:Q${endRow}`,
     avg: `R2:R${endRow}`,
-    leaderboardStartRow: 2,
     leaderboardEndRow: endRow,
-    leaderboardRowCount: rowCount,
   };
 }
 
@@ -640,25 +635,6 @@ function formatDateOffset(offsetDays = 1) {
 
   d.setDate(d.getDate() - daysToSubtract);
   return `${d.getMonth() + 1}/${d.getDate()}`;
-}
-
-// cfOps - Conditional Formatting Operations
-/**
- * Filters out old script-managed custom formula rules for replacement
- * Keeps non-custom-formula rules (like built-in date, text, or number conditions)
- * @param {GoogleAppsScript.Spreadsheet.ConditionalFormatRule[]} rules - Array of existing rules
- * @returns {GoogleAppsScript.Spreadsheet.ConditionalFormatRule[]} Filtered rules
- */
-
-
-/**
- * Applies conditional formatting rules to a sheet
- * @param {GoogleAppsScript.Spreadsheet.Sheet} sheet - Target sheet
- * @param {GoogleAppsScript.Spreadsheet.ConditionalFormatRule[]} rules - Rules to apply
- * @returns {void}
- */
-function setCFRulesSheet(sheet, rules) {
-  sheet.setConditionalFormatRules(rules);
 }
 
 // lockOps
@@ -3063,7 +3039,7 @@ function reapplyCF({ throwOnError = false, context = null } = {}) {
         .build()
     );
 
-    setCFRulesSheet(todaySheet, newRules);
+    todaySheet.setConditionalFormatRules(newRules);
     Logger.log(
       `[reapplyCF] existing=${existingRules.length} removed=${removedRuleCount} retained=${rulesToKeep.length} final=${newRules.length}`
     );
@@ -3227,20 +3203,8 @@ function recalcMtdFromMonthly() {
 // MENU & INITIALIZATION
 // ============================================================================
 
-// onOpen
-// onOpen
-// onOpen
 function onOpen() {
   try {
-    const ss = SpreadsheetApp.getActiveSpreadsheet();
-
-    // Check required sheets (keep your existing logic if you use it elsewhere)
-    const hasAllSheets =
-      ss.getSheetByName('TODAY') &&
-      ss.getSheetByName('MONTHLY') &&
-      ss.getSheetByName('SALESPEOPLE') &&
-      ss.getSheetByName('DEPOSITS');
-
     const ui = SpreadsheetApp.getUi();
     const menu = ui.createMenu('SalesLog Tools');
 

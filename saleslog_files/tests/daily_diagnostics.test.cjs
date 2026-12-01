@@ -235,7 +235,13 @@ console.log('PASS: a resumed TODAY clear goes directly to analytics.');
   const menus = [];
   const handlers = [];
   let attached = false;
-  t.c.SpreadsheetApp.getActiveSpreadsheet = () => ({getSheetByName: () => ({})});
+  let sheetLookups = 0;
+  t.c.SpreadsheetApp.getActiveSpreadsheet = () => ({
+    getSheetByName() {
+      sheetLookups++;
+      return {};
+    },
+  });
   t.c.SpreadsheetApp.getUi = () => ({
     createMenu: name => {
       menus.push(name);
@@ -249,6 +255,7 @@ console.log('PASS: a resumed TODAY clear goes directly to analytics.');
   });
   t.c.onOpen();
   assert(attached);
+  assert.equal(sheetLookups, 0, 'opening the menu does not need to look up any tabs');
   assert.deepEqual(menus, ['SalesLog Tools', 'Sales Tools']);
   assert.deepEqual(handlers, ['processDaily', 'recalcMtdFromMonthly', 'rolloverMonth', 'manualRefreshLeaderboard']);
   for (const handler of handlers) assert.equal(typeof t.c[handler], 'function');
