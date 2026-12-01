@@ -91,7 +91,7 @@ Start with the recovery defects that can lose a sale or prevent yesterday’s wo
 - [x] Remove the unused `onOpen` lookups, color cache key, unused threshold and range metadata, and the single-call conditional-format wrapper. Check installed triggers, button assignments, and sheet formulas before deleting either global logging helper.
 - [x] Remove analytics cache work that every active path immediately invalidates, version retained cache keys, and redact employee names from duplicate-alias logs. Migrate deprecated color reads with a visual comparison of theme and fixed colors.
 - [x] Update `CLAUDE.md` to document the current menu, runtime files, tests, and disposable-workbook workflow.
-- [ ] Optional: test the narrower `spreadsheets.currentonly` scope in its own change using an editor authorized with that scope. Exercise all four menu commands, including archive creation, before adopting it. [Manifest](../saleslog_files/appsscript.json) · [Google Sheet authorization reference](https://developers.google.com/apps-script/reference/spreadsheet/sheet)
+- [x] Test the narrower `spreadsheets.currentonly` scope with an editor authorized for that scope. Exercise all four menu commands, including archive creation, before adopting it. [Manifest](../saleslog_files/appsscript.json) · [Google’s same-workbook template permissions](https://developers.google.com/apps-script/reference/spreadsheet/spreadsheet#insertsheetsheetname,-sheetindex,-options)
 
 **Sheet reads.** On the same local fixture, manual recalculation reduced `MONTHLY` sales reads from three to one and `SALESPEOPLE` reads from four to three. Rollover, rollback, and recovery reuse the leaderboard ranges for conditional formatting. Step 2 already grouped the three archive column resizes. [Recalculation regression tests](../saleslog_files/tests/recalc_reads.test.cjs)
 
@@ -111,7 +111,16 @@ Rollback after an interrupted MONTHLY write replaced stale leaderboard counts of
 
 **Disposable workbook comparison.** Daily logging recorded 1 new sale over 1 selling day. After a used sale was added to that day, manual recalculation and the rollover archive each showed 1 new and 1 used over the same day. Before and after the change, MONTHLY and the archived leaderboard displayed the theme blue (`#156082`) and fixed magenta (`#9c2760`) as fixed RGB font colors. The user-created conditional-format rules retained their theme and fixed fills respectively. After the test copies were removed, all 15 original tabs matched the baseline in values, formulas, formatting, notes, merges, and dimensions. The disposable bound script matched all 12 candidate files. [Color regression tests](../saleslog_files/tests/conditional_formatting.test.cjs)
 
-**Item 5 verified 2026-12-01.** The [developer guide](../CLAUDE.md) now names the four menu handlers, the modules that implement them, the local Node test command, and the distinction between the disposable and live clasp targets. Removed the obsolete Recon export, logging helper, and analytics cache instructions.
+**Item 5 verified 2026-12-01.** Committed locally as `79aecdb`. The [developer guide](../CLAUDE.md) now names the four menu handlers, the modules that implement them, the local Node test command, and the distinction between the disposable and live clasp targets. Removed the obsolete Recon export, logging helper, and analytics cache instructions.
+
+**Item 6 verified 2026-12-01.** In a fresh private workbook and bound project, the editor’s runtime grant contained exactly `spreadsheets.currentonly` and `script.container.ui`. Opening a second disposable workbook by ID failed with a missing Sheets permission. The local manifest now requests the two tested scopes. Production rollout is pending.
+
+| Menu command | Observed in the disposable workbook |
+| --- | --- |
+| Refresh Salespeople List | Built the leaderboard from the three synthetic roster entries. |
+| Log Yesterday’s Sales | Logged 1 new and 1 used sale over 1 selling day. Avery received 1.5 credits, Blair 0.5, and House 0. The two TODAY inputs cleared. |
+| Recalculate Sales Numbers | Restored a seeded total of 99 to 2 in `MONTHLY!T5` and rebuilt the three salesperson credits from MONTHLY. |
+| Start New Month (Rollover) | Created `11/26` in the bound workbook with both stock numbers, the report, and the leaderboard. MONTHLY and TODAY MTD cleared, and both checkpoints were empty. |
 
 ## Verification and rollout
 
