@@ -997,13 +997,13 @@ function _findMonthlyDateHeaderRows(monthlySheet, lastRow) {
  */
 function _readMonthlyMtdRows(
   monthlySheet,
-  snapshot = _readMonthlySalesSnapshot(monthlySheet)
+  values = _readMonthlySalesSnapshot(monthlySheet).values
 ) {
-  const lastRow = snapshot.values.length;
-  if (lastRow < 2) return [];
-  return _findMonthlyDateHeaderRows(monthlySheet, lastRow).length
-    ? collectMonthlyRowsWithDates_(monthlySheet, snapshot).map((entry) => entry.row)
-    : snapshot.values.slice(1);
+  if (values.length < 2) return [];
+  const headers = _findMonthlyDateHeaderRows(monthlySheet, values.length);
+  if (!headers.length) return values.slice(1);
+  const headerRows = new Set(headers);
+  return values.filter((row, index) => index + 1 > headers[0] && !headerRows.has(index + 1));
 }
 
 function collectMonthlyRowsWithDates_(monthlySheet, snapshot = null) {
@@ -3234,7 +3234,8 @@ function recalcMtdFromMonthly() {
       );
       toastInfo('Identifying date sections...', 'Working (3/7)');
 
-      const actualDataRows = _readMonthlyMtdRows(monthlySheet, snapshot);
+      // Keep blank sales rows alongside an existing report so recalculation resets stale totals.
+      const actualDataRows = _readMonthlyMtdRows(monthlySheet, monthlyValues);
       toastInfo('Extracting sales data...', 'Working (4/7)');
       if (!actualDataRows.length) {
         clearMtd();

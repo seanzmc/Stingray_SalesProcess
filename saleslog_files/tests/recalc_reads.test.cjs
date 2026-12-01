@@ -68,3 +68,24 @@ test('recalculation of an empty MONTHLY clears MTD as before', () => {
   run(after.t, 'recalcMtdFromMonthly');
   assert.deepEqual(state(after.t), state(before.t));
 });
+
+for (const merged of [false, true]) {
+  test(`recalculation clears stale analytics after removing the last sale (merged header: ${merged})`, () => {
+    const before = start({merged}), after = start({merged});
+    for (const {t} of [before, after]) {
+      const monthly = t.sheet('MONTHLY');
+      for (const row of monthly.values.slice(1)) row.fill('');
+      monthly.merges = merged ? monthly.merges.slice(0, 1) : [];
+      if (merged) monthly.values[1][0] = '10/30/2026';
+      monthly.values[4][19] = 99; // Old total in T5 keeps the report area populated.
+      t.book.commit();
+    }
+    run(before.t, 'baselineRecalcMtdFromMonthly');
+    const reads = run(after.t, 'recalcMtdFromMonthly');
+    assert.equal(before.t.sheet('MONTHLY').values[4][19], 0);
+    assert.equal(after.t.sheet('MONTHLY').values[4][19], 0);
+    assert.deepEqual(after.shown, []);
+    assert.deepEqual(state(after.t), state(before.t));
+    assert.equal(reads.filter(read => read === 'MONTHLY.getValues:1').length, 1);
+  });
+}
